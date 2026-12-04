@@ -180,10 +180,16 @@ La RPU décrit comment combiner les deux. Le profil 8.1 n'a qu'une couche, la BL
 
 **MouFlencoder ne convertit pas les fichiers en profil 7 de la médiathèque**, pour quatre raisons :
 
-1. **Aucun gain sur le matériel utilisé.** La Shield, comme la plupart des lecteurs grand public, lit un profil 7 en MKV comme un 8.1 : BL plus RPU, en ignorant l'EL. L'image affichée serait exactement la même après conversion.
+1. **Aucun gain pour une simple conversion.** La Shield, comme la plupart des lecteurs grand public, lit un profil 7 en MKV comme un 8.1 : BL plus RPU, en ignorant l'EL. Après une conversion qui jette l'EL, l'image affichée serait exactement la même.
 2. **C'est irréversible.** Sur un FEL, l'EL est la seule trace de l'image 12 bits du disque. Certains lecteurs savent l'exploiter (CoreELEC sur Amlogic récent, lecteurs Blu-ray). La jeter, c'est fermer cette porte pour toujours. Sur un MEL, on ne perd rien, mais on ne gagne rien non plus.
 3. **Une RPU de FEL n'est pas toujours juste sur la BL seule.** Sur certains disques, les métadonnées (notamment les L1) ont été calculées pour l'image reconstruite BL+EL. Appliquées à la BL seule, elles donnent un rendu un peu différent, parfois nettement plus sombre ou plus clair sur les titres où l'EL « éclaircit » l'image. La conversion n'arrange rien à ça. Elle grave seulement ce compromis dans le fichier.
 4. **Réécrire 50 à 80 Go pour rien**, c'est de l'usure de disques. Chaque réécriture exige en plus toute la chaîne de vérification (image au pixel, cadence, couche relue).
+
+**À ne pas confondre : exploiter le FEL, ce n'est pas convertir.** De bonnes équipes d'encodage (QTZ notamment) partent du Blu-ray complet, reconstruisent l'image entière (BL + FEL, en 12 bits), puis encodent *cette* image en profil 8.1, avec une RPU adaptée. Le FEL est alors « incrusté » dans la vidéo, et le gain profite à tous les lecteurs, y compris ceux qui ignorent l'EL. C'est un vrai progrès, mais il exige la source complète (60 à 90 Go) et un réencodage de la 4K, ce que MouFlencoder ne fait pas. D'où deux conséquences pratiques :
+- une vidéo « FEL incrusté » reste toujours la base d'un hybride ou de l'Atelier de pistes ;
+- un profil 7 FEL reçu tel quel est laissé intact, pour les lecteurs qui savent l'exploiter.
+
+Pour savoir ce qu'on a : `dovi_tool info -s` affiche `Profile: 7 (FEL)` ou `Profile: 7 (MEL)`. Un MEL n'apporte rien.
 
 **En revanche, la conversion est faite quand on reconstruit le fichier de toute façon** (réparation, génération, hybride). La nouvelle vidéo ne porte que la BL. Injecter une RPU de profil 7, qui annonce une EL et des paramètres de reconstruction NLQ, dans un flux qui n'a plus d'EL donnerait un fichier incohérent. On utilise donc `-m 2` : RPU en profil 8.1, cohérente avec un flux à une seule couche. L'interface l'indique clairement : « Profil 7 (Blu-ray complet) : converti en 8.1, la couche d'amélioration FEL/MEL est abandonnée (sans effet sur la Shield). »
 
