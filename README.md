@@ -7,7 +7,7 @@
 **Réencode toute une médiathèque Emby en HEVC 10 bits sur le GPU, sans jamais perdre un original.**
 
 <p>
-<img alt="Version" src="https://img.shields.io/badge/version-1.0.0-ff6b3d?style=flat-square">
+<img alt="Version" src="https://img.shields.io/badge/version-1.22-ff6b3d?style=flat-square">
 <img alt="Python" src="https://img.shields.io/badge/python-3.11%2B-3776ab?style=flat-square&logo=python&logoColor=white">
 <img alt="Flask" src="https://img.shields.io/badge/flask-3-000000?style=flat-square&logo=flask&logoColor=white">
 <img alt="FFmpeg VAAPI" src="https://img.shields.io/badge/ffmpeg-VAAPI%20hevc-007808?style=flat-square&logo=ffmpeg&logoColor=white">
@@ -26,7 +26,7 @@ MouFlencoder est un service web auto-hébergé qui parcourt une médiathèque Em
 Il a été écrit pour remplacer Tdarr sur un serveur domestique, avec une idée fixe : **voir et piloter ce qui est fait, série par série, depuis le téléphone**.
 
 > [!NOTE]
-> **En production depuis novembre 2026** sur une médiathèque de 51 To : **4,3 To récupérés**, 3 634 fichiers réencodés (gain moyen **57 %**), 6 654 fichiers harmonisés, zéro original perdu.
+> **En production depuis novembre 2026** sur une médiathèque de 51 To : **4,3 To récupérés**, 3 634 fichiers réencodés (gain moyen **57 %**), 6 654 fichiers harmonisés, zéro original perdu. Depuis fin novembre : plus de 740 fichiers Dolby Vision contrôlés, dont des dizaines de couches décalées réparées.
 
 ## Sommaire
 
@@ -52,6 +52,11 @@ Il a été écrit pour remplacer Tdarr sur un serveur domestique, avec une idée
 | 🎚️ **Curseur Qualité ↔ Gain** | Par série, avec estimation sur extraits et extrapolation par team. Les fichiers déjà optimisés, sous le plafond ou à faible gain ne sont même pas cochables. |
 | 🎧 **Harmonisation des pistes** | Audio français par défaut, sous-titres forcés en tête, SRT convertis en ASS stylés. Possible **sans réencoder** (remux seul, HDR10 et Dolby Vision conservés). |
 | 🔁 **Sonarr / Radarr / Emby** | Renommage automatique (`[team-MouFlo]`), relecture des pistes par Emby, envois groupés pour ne pas saturer les services pendant les gros lots. |
+| 🎬 **Contrôle et réparation Dolby Vision** | Chaque couche DV est comparée aux vraies coupes de l'image : décalage, montage différent, couche fausse ou générée. Réparation, génération depuis le HDR10+, hybride entre deux releases, retrait de couche, avec vérification de l'image au pixel avant tout remplacement. Détails : [docs/DOLBY-VISION.md](docs/DOLBY-VISION.md). |
+| 🎛️ **Atelier de pistes** | Garde la vidéo et le DV d'un fichier, prend la meilleure VF d'un autre : pistes comparées, audio recalé au son, un seul remux. |
+| 🇰🇷 **Sous-titres coréens** | Recherche, contrôle de synchro et intégration des sous-titres coréens (police NanumGothic), avec écran de vérification. |
+| 🏷️ **Noms qui suivent les pistes** | Après harmonisation, « VF2 » devient « VFF » si la VFQ a été retirée, et le bloc audio du nom est corrigé (VF d'abord, puis VO). |
+| 📚 **Gardien des sagas Emby** | Remet automatiquement un film dans ses collections quand un changement de nom de fichier l'en a sorti. |
 | 📱 **Application web installable** | Interface sombre/claire, pensée mobile (cartes sous 820 px), installable en PWA. Alertes Telegram : fin de file, bilan quotidien, erreurs, paliers de 100 Go. |
 
 ## Aperçu
@@ -106,7 +111,7 @@ Chaque fichier traverse cinq étapes visibles dans l'interface :
 |---|---|
 | Système | Linux (testé sur Debian 13), Python 3.11+ |
 | GPU | Intel avec VAAPI et encodage HEVC 10 bits (`/dev/dri/renderD128`) |
-| Outils | `ffmpeg` (avec VAAPI), `ffprobe`, `mkvtoolnix` (`mkvmerge`, `mkvextract`, `mkvpropedit`) |
+| Outils | `ffmpeg` (avec VAAPI), `ffprobe`, `mkvtoolnix` (`mkvmerge`, `mkvextract`, `mkvpropedit`) ; pour le module Dolby Vision : `dovi_tool` et `hdr10plus_tool` dans `bin/` |
 | Médiathèque | Montée localement (NFS/SMB), en lecture-écriture, **sur le même chemin qu'Emby** |
 | Emby | Une clé d'API (Sonarr, Radarr et Telegram sont facultatifs) |
 
@@ -150,7 +155,11 @@ Les catégories sont reconnues par le chemin : `/Manga/` → animes, `/Films` ou
 
 ### Outils Dolby Vision (facultatif)
 
-`dv.py` (expérimental, désactivé par défaut) sait extraire et réinjecter le RPU Dolby Vision. Il attend [`dovi_tool`](https://github.com/quietvoid/dovi_tool) et [`hdr10plus_tool`](https://github.com/quietvoid/hdr10plus_tool) dans `bin/`. Ces binaires ne sont pas fournis ici : téléchargez-les depuis leurs dépôts.
+Le module Dolby Vision (`dvmod.py`, onglet « Dolby Vision ») attend [`dovi_tool`](https://github.com/quietvoid/dovi_tool) et [`hdr10plus_tool`](https://github.com/quietvoid/hdr10plus_tool) dans `bin/`. Ces binaires ne sont pas fournis ici : téléchargez-les depuis leurs dépôts. Le fonctionnement complet (mesure, verdicts, pièges de mesure, réparation, génération, hybrides, profil 7) est décrit dans **[docs/DOLBY-VISION.md](docs/DOLBY-VISION.md)**.
+
+### Module Coréen (facultatif)
+
+La vérification des sous-titres coréens peut traduire quelques répliques pour contrôle (`trad/traduire.py`, modèles CTranslate2 ko→en→fr). Les modèles et leur environnement Python ne sont pas versionnés : voir `trad/modeles/*/README.md`. Sans eux, le module fonctionne, sans l'aperçu traduit. La police coréenne `fonts/NanumGothicBold.ttf` (licence OFL) est à déposer dans `fonts/`.
 
 ## Essayer sans rien installer : le mode démo
 
@@ -201,8 +210,21 @@ mouflencoder/
 ├── notify.py           Alertes Telegram
 ├── auth.py             Connexion, première connexion, session, secrets
 ├── emby_settings.py    Adresse et clé Emby (test de connexion)
-├── dv.py               Chaîne Dolby Vision expérimentale (dovi_tool)
+├── dv.py               Briques Dolby Vision de base (sonde, profils, métadonnées HDR)
+├── dvmod.py            Module Dolby Vision : contrôle, verdicts, réparation, génération,
+│                       hybride, retrait, Atelier de pistes, vérification au pixel
+├── dvroutes.py         API /api/dv/*
+├── atelier.py          Atelier de pistes : comparaison et choix des pistes audio/sous-titres
+├── controle_image.py   Comparaison d'images décodées (framemd5)
+├── banc_dv.py          Banc d'essai : rejoue les verdicts DV sur tout le cache avant une règle
+├── nomfilm.py          Nom de film qui suit les pistes (langue, bloc audio)
+├── sagas.py            Gardien des sagas (collections) Emby
+├── coreen.py · komod.py · koauto.py · kosites.py
+│                       Module Coréen : recherche, synchro, intégration, vérification
+├── nouvelle_version.py Numéro de version (à lancer à chaque mise en service)
 ├── static/index.html   Interface complète (HTML/CSS/JS sans dépendance)
+├── static/dv.js · ko.js Interfaces des modules Dolby Vision et Coréen
+├── trad/               Traduction de contrôle (modèles non versionnés)
 ├── ui/mou-ui.css       Styles partagés (page de connexion)
 ├── icons/              Logo, icônes PWA, manifeste
 ├── demo/               Serveur de démonstration (données fictives)
@@ -227,12 +249,18 @@ Toutes les routes demandent une session ouverte, sauf `/hook/tempo` (secret).
 | `GET` | `/api/registry` | Registre filtrable par statut et recherche |
 | `GET` `POST` | `/api/trash` · `restore` · `delete` · `empty` | Corbeille (restauration à l'emplacement d'origine) |
 | `GET` `POST` | `/api/settings` · `/api/prefs` | Réglages globaux et par série |
+| `GET` | `/api/dv/state` · `/api/dv/library` · `/api/dv/history` | Module Dolby Vision : travail en cours, fichiers DV, historique et conseil par fichier |
+| `POST` | `/api/dv/check` · `fix` · `gen` · `hybrid` · `strip` · `valider` · `relancer` | Contrôler, réparer, générer depuis le HDR10+, hybrider, retirer la couche, classer à la main, relancer |
+| `GET` | `/api/dv/job/<id>` · `/api/dv/frise/<id>` · `/api/dv/planche/<id>` | Rapport détaillé et images de preuve |
+| `POST` | `/api/atelier/analyse` · `/api/atelier/fabriquer` | Atelier de pistes |
+| `GET` `POST` | `/api/ko/*` | Module Coréen |
+| `GET` | `/api/sagas` | État du gardien des sagas |
 | `POST` | `/hook/tempo` | Couleur Tempo envoyée par Home Assistant : `{"today":"bleu","tomorrow":"rouge"}` |
 
 ## Limites connues
 
 - **GPU Intel uniquement** (VAAPI). Pas de NVENC ni d'AMF pour l'instant.
-- **4K / HDR / Dolby Vision** : jamais réencodés (seulement remuxés). À qualité égale, le GPU Intel dépense plus de bits que les bons encodages x265 logiciels.
+- **4K / HDR / Dolby Vision** : jamais réencodés (seulement remuxés ; la couche DV peut être réparée sans toucher à l'image). À qualité égale, le GPU Intel dépense plus de bits que les bons encodages x265 logiciels.
 - Un fichier M4V/MP4 passe par une copie MKV intermédiaire ; si le nombre d'images diffère, le remux est refusé et l'original reste intact.
 - **L'espace n'est vraiment libéré qu'une fois la Corbeille vidée.** C'est voulu : vous videz quand vous avez vérifié.
 - L'interface est en français.

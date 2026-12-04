@@ -197,6 +197,7 @@ tr.eps>td{padding:0;background:var(--bg)}
 .note{padding:12px 14px;border-radius:12px;background:var(--info-soft);color:var(--fg);border:1px solid color-mix(in srgb,var(--info) 30%,transparent);font-size:13px}
 .note.warn{background:var(--warn-soft);border-color:color-mix(in srgb,var(--warn) 35%,transparent)}
 .settings{display:grid;gap:18px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.stabs{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 16px}.stabs button{border:1px solid var(--line);background:var(--raised);color:var(--fg2);border-radius:999px;padding:7px 14px;font:inherit;font-size:13.5px;font-weight:600;cursor:pointer}.stabs button.on{background:var(--accent);border-color:var(--accent);color:#fff}.settings>.card[data-stab]:not(.on){display:none}
 .field{display:grid;gap:6px;padding:12px 0;border-bottom:1px solid var(--line-soft)}
 .field:last-child{border-bottom:0}
 .field label{font-weight:600}
@@ -220,8 +221,14 @@ tr.eps>td{padding:0;background:var(--bg)}
 .modal[hidden]{display:none}
 .modal .box{background:var(--panel);border:1px solid var(--line);border-radius:18px;max-width:480px;width:100%;padding:24px;box-shadow:var(--shadow);display:grid;gap:14px}
 .modal h3{font-size:20px}
+.modal .box{grid-template-columns:minmax(0,1fr)}.modal .box p,.modal .box h3{overflow-wrap:anywhere}
 .modal .bts{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap}
-.toast{position:fixed;left:50%;bottom:calc(86px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:9px 16px;border-radius:99px;font-size:13px;font-weight:500;z-index:70;box-shadow:var(--shadow)}
+.toast{position:fixed;left:50%;bottom:calc(86px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);width:max-content;max-width:min(calc(100vw - 32px),460px);display:flex;align-items:flex-start;gap:10px;background:var(--panel);color:var(--fg);border:1px solid var(--line);padding:11px 16px 11px 14px;border-radius:12px;font-size:13.5px;line-height:1.4;font-weight:500;z-index:70;box-shadow:var(--shadow);animation:toastIn .18s ease-out}
+.toast::before{content:"";flex:none;width:8px;height:8px;margin-top:6px;border-radius:50%;background:var(--accent)}
+@keyframes toastIn{from{opacity:0;transform:translate(-50%,6px)}to{opacity:1;transform:translate(-50%,0)}}
+@media (min-width:821px){.toast{left:auto;right:24px;bottom:24px;transform:none;animation-name:toastInD}}
+@keyframes toastInD{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.toast{animation:none}}
 .toast[hidden]{display:none}
 svg text{fill:var(--fg3);font:11px var(--f-mono)}
 .empty{padding:28px;text-align:center;color:var(--fg3)}
@@ -406,6 +413,7 @@ td:nth-child(2){min-width:220px}
 #catbars{grid-template-columns:minmax(0,1fr)}
 #state-txt{display:inline-block;max-width:min(40ch,55vw);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom}
 @media (min-width:821px){.chips{flex:1 1 0;min-width:0;justify-content:flex-start}}
+.vernew{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);width:min(520px,calc(100vw - 32px));box-sizing:border-box;z-index:9999;display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:center;max-width:calc(100vw - 32px);padding:10px 14px;border-radius:12px;background:var(--raised);border:1px solid var(--accent);box-shadow:0 8px 24px rgba(0,0,0,.35);color:var(--fg);font-size:14px}
 </style>
 </head>
 <body>
@@ -423,6 +431,8 @@ td:nth-child(2){min-width:220px}
     <button class="nav" data-view="series"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21h8M12 17v4"/></svg>Séries<span class="cnt" id="c-series"></span></button>
     <button class="nav" data-view="films"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/></svg>Films<span class="cnt" id="c-films"></span></button>
     <button class="nav" data-view="media"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Médiathèque</button>
+<button class="nav" data-view="dv"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="19" height="14" rx="3"/><path d="M7 9v6h1.6a3 3 0 0 0 0-6z"/><path d="M13.2 9l2 6 2-6"/></svg>Dolby Vision<span class="cnt" id="c-dv"></span></button>
+<button class="nav" data-view="ko"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4.5" width="19" height="15" rx="3"/><path d="M6.5 15h5M14 15h3.5M6.5 11.5h3M12 11.5h5.5"/></svg>Coréen</button>
     <div class="navlbl">Suivi</div>
     <button class="nav" data-view="queue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg>File d'attente<span class="cnt" id="c-queue"></span></button>
     <button class="nav" data-view="trash"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>Corbeille<span class="cnt" id="c-trash"></span></button>
@@ -441,7 +451,7 @@ td:nth-child(2){min-width:220px}
         <span class="chip" id="chip-test" style="color:var(--warn)" hidden>Mode test · plages ignorées</span>
         <span class="chip" title="Pause seulement si Emby transcode la vidéo">Emby <b id="chip-emby">—</b></span>
       </div>
-      <button class="btn" id="btn-pause"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg><span>Mettre en pause</span></button>
+      <button class="btn" id="btn-pause" title="Pause de l&#39;encodage et de l&#39;harmonisation (le Dolby Vision a son propre bouton, dans son onglet)"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg><span>Mettre en pause</span></button>
       <button class="btn" id="btn-theme" aria-label="Changer de thème">☾ Sombre</button>
     </header>
 
@@ -485,19 +495,23 @@ td:nth-child(2){min-width:220px}
       <div class="tblwrap"><table><thead id="med-h"></thead><tbody id="med-b"></tbody></table></div>
     </section>
 
+    <section class="page" id="v-dv" hidden></section>
+    <section class="page" id="v-ko" hidden></section>
+
     <section class="page" id="v-queue" hidden>
       <div class="head"><div><h1>File d'attente</h1><p>Un fichier à la fois, à priorité minimale. La file se met en pause toute seule quand Emby transcode la vidéo, un jour Tempo rouge ou si le processeur chauffe trop. Le bouton « Mettre en pause » gèle l'encodage tout de suite et le reprend exactement là où il s'est arrêté.</p></div>
         <div class="tools"><button class="btn sm danger" id="btn-cancel">Annuler le fichier en cours</button></div></div>
       <div class="card" id="q-current"></div>
       <div class="seg" id="qtabs" role="group" aria-label="Affichage" style="align-self:flex-start"><button data-qt="list" aria-pressed="true">À suivre <span class="sub" id="qt-n"></span></button><button data-qt="pauses" aria-pressed="false">Pauses automatiques <span class="sub" id="qt-p"></span></button></div>
       <div class="card" id="qt-pauses" hidden><h2>Pauses automatiques <small id="pauses-sum"></small></h2><div id="pauses" style="max-height:60vh;overflow-y:auto;overscroll-behavior:contain"></div></div>
-      <div class="card" id="qt-list"><h2>À suivre</h2><div class="tools" style="margin-bottom:10px"><button class="btn sm qall" id="q-all-est"><span class="qlong">Tout passer en estimation</span><span class="qshort">Tout en estimation</span></button><button class="btn sm qall" id="q-all-enc"><span class="qlong">Tout passer en encodage</span><span class="qshort">Tout en encodage</span></button></div><div class="tools qsel" id="q-sel"><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="q-all" aria-label="Tout cocher"> <span class="sub" id="q-n">Aucun fichier coché</span></label><div class="qbtns"><div class="qbar-top"><b id="q-n2"></b><button class="btn sm" id="q-none">Tout décocher</button></div><div class="qgrid"><button class="btn sm" data-qa="top"><i class="ar">⤒</i><span class="qlong">Tout en haut</span><span class="qshort">Haut</span></button><button class="btn sm" data-qa="bottom"><i class="ar">⤓</i><span class="qlong">Tout en bas</span><span class="qshort">Bas</span></button><button class="btn sm" data-qa="encode">Encoder</button><button class="btn sm" data-qa="estimate">Estimer</button><button class="btn sm danger" data-qa="remove"><span class="qlong">Retirer de la file</span><span class="qshort">Retirer</span></button></div></div></div><div id="qlist"></div></div>
+      <div class="card" id="qt-list"><h2>À suivre</h2><input class="search" id="qq" type="text" placeholder="Rechercher dans la file (série, film, fichier)" aria-label="Rechercher dans la file d'attente" style="width:100%;margin-bottom:10px"><div class="tools" style="margin-bottom:10px"><button class="btn sm qall" id="q-all-est"><span class="qlong">Tout passer en estimation</span><span class="qshort">Tout en estimation</span></button><button class="btn sm qall" id="q-all-enc"><span class="qlong">Tout passer en encodage</span><span class="qshort">Tout en encodage</span></button></div><div class="tools qsel" id="q-sel"><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="q-all" aria-label="Tout cocher"> <span class="sub" id="q-n">Aucun fichier coché</span></label><div class="qbtns"><div class="qbar-top"><b id="q-n2"></b><button class="btn sm" id="q-none">Tout décocher</button></div><div class="qgrid"><button class="btn sm" data-qa="top"><i class="ar">⤒</i><span class="qlong">Tout en haut</span><span class="qshort">Haut</span></button><button class="btn sm" data-qa="bottom"><i class="ar">⤓</i><span class="qlong">Tout en bas</span><span class="qshort">Bas</span></button><button class="btn sm" data-qa="encode">Encoder</button><button class="btn sm" data-qa="estimate">Estimer</button><button class="btn sm danger" data-qa="remove"><span class="qlong">Retirer de la file</span><span class="qshort">Retirer</span></button></div></div></div><div id="qlist"></div></div>
     </section>
 
     <section class="page" id="v-trash" hidden>
       <div class="head"><div><h1>Corbeille</h1><p>Les originaux remplacés sont gardés ici, au même chemin. Rien ne part sans votre action.</p></div>
         <button class="btn danger" id="btn-empty">Vider la Corbeille…</button></div>
       <div class="note warn">Vider la Corbeille libère la place de façon définitive. Chaque original supprimé ne peut plus être restauré.</div>
+      <div class="tools"><input class="search" id="trq" type="text" placeholder="Rechercher dans la Corbeille" aria-label="Rechercher dans la Corbeille"></div>
       <div class="tblwrap"><table><thead><tr><th>Fichier</th><th>Type</th><th class="r">Original</th><th class="r">Remplacé par</th><th class="r">Gain</th><th>Date</th><th></th></tr></thead><tbody id="trashbody"></tbody></table></div>
     </section>
 
@@ -509,8 +523,9 @@ td:nth-child(2){min-width:220px}
 
     <section class="page" id="v-settings" hidden>
       <div class="head"><div><h1>Réglages</h1><p>Les règles qui décident quoi toucher, quand, et à quel prix pour la qualité. Chaque série peut aussi avoir son propre curseur Qualité ↔ Gain.</p></div></div>
+      <div class="stabs" id="stabs" role="tablist"><button data-stabv="enc" role="tab">Encodage</button><button data-stabv="quand" role="tab">Horaires</button><button data-stabv="pistes" role="tab">Pistes et noms</button><button data-stabv="notif" role="tab">Notifications</button><button data-stabv="cles" role="tab">Accès et clés</button></div>
       <div class="settings">
-        <div class="card">
+        <div class="card" data-stab="enc">
           <h2>Quoi toucher</h2>
           <div class="field"><label for="s-cap_series">Séries et films : ne pas toucher en dessous de</label><div class="ctl"><input type="range" id="s-cap_series" data-set="cap_series" min="300" max="2000" step="50"><span class="val" data-val="cap_series"></span></div></div>
           <div class="field"><label for="s-cap_anime">Animes : ne pas toucher en dessous de (pour 22 min)</label><div class="ctl"><input type="range" id="s-cap_anime" data-set="cap_anime" min="200" max="1500" step="50"><span class="val" data-val="cap_anime"></span></div></div>
@@ -523,13 +538,13 @@ td:nth-child(2){min-width:220px}
           <div class="field"><label for="s-min_saved">Gain minimum pour remplacer (pour 22 min)</label><div class="ctl"><input type="range" id="s-min_saved" data-set="min_saved" min="50" max="500" step="10"><span class="val" data-val="min_saved"></span></div><div class="hint">Le fichier n'est remplacé que s'il fait gagner au moins cette taille, proportionnellement à sa durée : 150 Mo pour 22 min, 300 Mo pour 44 min, 900 Mo pour 132 min. Sinon l'original reste en place et le refus est noté au registre.</div></div>
           <div class="field"><label for="s-est_min">Estimation : ignorer si le gain estimé est sous</label><div class="ctl"><input type="range" id="s-est_min" data-set="est_min" min="10" max="60" step="1"><span class="val" data-val="est_min"></span></div><div class="hint">L'estimation se trompe d'environ 8 points : on garde une marge sous le seuil réel.</div></div>
         </div>
-        <div class="card">
+        <div class="card" data-stab="enc">
           <h2>Qualité</h2>
           <div class="field"><label>Curseur par série</label><div class="hint">Dans les listes, dépliez une série : le curseur Qualité ↔ Gain règle la valeur de qualité du GPU pour cette série seulement (animes : qp 18 à 30, séries et films : qp 20 à 32).</div></div>
           <div class="field"><label>Style des sous-titres ASS (séries et films)</label><div class="hint">Trebuchet MS gras 18 · contour fin · ombre à 100 % · bas centre. Les animes restent gérés par Mouflanimexer.</div></div>
           <div class="field"><label>Pistes</label><div class="hint">Audio français par défaut, sous-titres forcés français par défaut, coréen et japonais conservés, SRT gardés derrière l'ASS.</div></div>
         </div>
-        <div class="card">
+        <div class="card" data-stab="quand">
           <h2>Quand</h2>
           <div class="field"><div class="ctl"><input type="checkbox" class="sw" id="s-test_mode" data-set="test_mode" aria-label="Mode test"><label for="s-test_mode" style="font-weight:500">Mode test : encoder aussi en journée</label></div><div class="hint">Ignore les plages horaires, mais <b>pas les jours rouges</b> ni les transcodages Emby. À désactiver quand vous aurez validé le résultat : la nuit passe alors en priorité.</div></div>
           <div class="field"><div class="ctl"><input type="checkbox" class="sw" id="s-pause_on_transcode" data-set="pause_on_transcode" aria-label="Pause pendant un transcodage Emby"><label for="s-pause_on_transcode" style="font-weight:500">Pause automatique quand Emby transcode la vidéo</label></div><div class="hint">Une lecture directe ne gêne pas le serveur et ne déclenche pas la pause.</div></div>
@@ -537,24 +552,26 @@ td:nth-child(2){min-width:220px}
           <div class="field"><label for="s-temp_max">Pause si le processeur dépasse</label><div class="ctl"><input type="range" id="s-temp_max" data-set="temp_max" min="60" max="100" step="1"><span class="val" data-val="temp_max"></span></div></div>
           <div class="field"><label>Hors mode test</label><div class="hint"><b style="color:var(--bad)">Rouge</b> : aucun encodage. <b>Blanc</b> : de nuit (22 h à 6 h) seulement. <b style="color:var(--info)">Bleu</b> : de nuit, et de jour seulement s'il y a au moins 10 fichiers en attente. Couleur inconnue : pause par prudence.</div></div>
         </div>
-        <div class="card">
+        <div class="card" data-stab="quand">
           <h2>Jours Tempo <small>information réelle, jamais choisie ici</small></h2>
           <div class="tempo2" id="tempo-tiles"></div>
           <div class="field"><label>Source de la couleur</label><div class="hint">MouFlencoder relève tout seul la couleur du jour et du lendemain sur <span class="mono">api-couleur-tempo.fr</span>, un relais des données publiées par RTE. Il relit toutes les 30 minutes, toutes les 5 minutes entre 8 h et 11 h pour attraper l'annonce de 10 h 30. La couleur officielle qui engage RTE est celle publiée la veille à 10 h 30.</div></div>
           <div class="field"><label>Dernière lecture</label><div class="hint" id="tempo-ts">Aucune couleur reçue pour l'instant.</div></div>
           <div class="field"><div class="ctl"><input type="checkbox" class="sw" id="s-tempo_unknown_ok" data-set="tempo_unknown_ok" aria-label="Encoder même si la couleur est inconnue"><label for="s-tempo_unknown_ok" style="font-weight:500">Encoder même si la couleur Tempo est inconnue</label></div><div class="hint">Déconseillé : par défaut, une couleur inconnue met la file en pause pour ne jamais risquer un jour rouge.</div></div>
         </div>
-        <div class="card">
+        <div class="card" data-stab="pistes">
           <h2>Pistes audio et sous-titres</h2>
+          <div class="field"><div class="ctl"><input type="checkbox" class="sw" id="s-ko_auto" data-set="ko_auto" aria-label="Sous-titres coréens automatiques"><label for="s-ko_auto" style="font-weight:500">Sous-titres coréens automatiques (films)</label></div>
+            <div class="hint">Avant son tour dans la file, chaque film sans piste coréenne est vérifié : recherche sur les sites, contrôles de synchro et de texte. Un sous-titre sûr est intégré au passage prévu, sans second remux. Un cas pas sûr : le film attend entièrement (ni encodage ni remux), Telegram vous prévient et vous décidez dans l'onglet Coréen. Pendant ce temps, l'encodeur traite les autres fichiers.</div></div>
           <div class="field"><div class="ctl"><input type="checkbox" class="sw" id="s-unify_remux" data-set="unify_remux" aria-label="Harmoniser les pistes même sans réduction"><label for="s-unify_remux" style="font-weight:500">Harmoniser les pistes des épisodes qui ne sont pas réduits</label></div>
             <div class="hint">Quand un épisode n'est pas encodé (déjà petit, gain trop faible, refusé) ou quand tu ajoutes une saison entière, ses pistes sont tout de même mises au même standard que le reste : audio français en premier, sous-titres convertis, marqueur « traité ». La vidéo n'est pas réencodée et rien n'est retiré. <b>Fichiers MKV</b> : remplacés sur place, sans passer par la Corbeille. <b>TS, MP4, M4V, AVI</b> : convertis en MKV, l'original est gardé en Corbeille. HDR10, Dolby Vision et 4K sont remuxés comme le reste : la vidéo n'est jamais réencodée, les métadonnées HDR et la configuration Dolby Vision sont contrôlées et conservées. Les animes ne sont pas concernés (Mouflanimexer gère leurs pistes).</div></div>
         </div>
-        <div class="card">
+        <div class="card" data-stab="pistes">
           <h2>Nom des fichiers après encodage</h2>
           <div class="field"><div class="ctl"><input type="checkbox" class="sw" id="s-rename_after" data-set="rename_after" aria-label="Renommer après encodage"><label for="s-rename_after" style="font-weight:500">Renommer et prévenir Sonarr, Radarr et Emby</label></div>
             <div class="hint">Après chaque remplacement : la team devient « Team-MouFlo », ce qui permet de retrouver plus tard ce qui a été réencodé. <b>Séries et animes</b> : Sonarr relit le fichier puis le renomme avec son propre format (le H.264 devient H.265 dans le nom). <b>Films</b> : seule la team change, le reste du nom n'est pas touché. Emby est ensuite prévenu. À activer une fois Sonarr branché et testé (carte « Accès et clés »).</div></div>
         </div>
-        <div class="card">
+        <div class="card" data-stab="notif">
           <h2>Notifications Telegram</h2>
           <div class="field"><div class="ctl"><input type="checkbox" class="sw" id="s-tg_on" data-set="tg_on" aria-label="Notifications Telegram"><label for="s-tg_on" style="font-weight:500">Envoyer des notifications Telegram</label></div><div class="hint">Interrupteur général. Rien n'est envoyé tant que le jeton et la conversation ne sont pas enregistrés (carte « Accès et clés »).</div></div>
           <div class="field"><div class="ctl"><input type="checkbox" class="sw" id="s-tg_done" data-set="tg_done" aria-label="Fin de file"><label for="s-tg_done" style="font-weight:500">File terminée</label></div><div class="hint">Un bilan quand la file est vide après un travail : fichiers remplacés, Go gagnés, refus, erreurs.</div></div>
@@ -563,7 +580,7 @@ td:nth-child(2){min-width:220px}
           <div class="field"><div class="ctl"><input type="checkbox" class="sw" id="s-tg_pause" data-set="tg_pause" aria-label="Pause longue"><label for="s-tg_pause" style="font-weight:500">Pause longue</label></div><label for="s-tg_pause_min" class="sub">Prévenir après</label><div class="ctl"><input type="range" id="s-tg_pause_min" data-set="tg_pause_min" min="5" max="240" step="5"><span class="val" data-val="tg_pause_min"></span></div><div class="hint">Chaleur, Emby, jour rouge ou couleur inconnue qui bloquent la file. Une pause manuelle ne prévient pas.</div></div>
           <div class="field"><div class="ctl"><input type="checkbox" class="sw" id="s-tg_milestone" data-set="tg_milestone" aria-label="Paliers"><label for="s-tg_milestone" style="font-weight:500">Paliers de 100 Go récupérés</label></div></div>
         </div>
-        <div class="card">
+        <div class="card" data-stab="cles">
           <h2>Accès et clés</h2>
           <div class="field"><label>Connexion</label><div class="hint">À la première ouverture depuis votre réseau local, la page de connexion enregistre votre identifiant et votre mot de passe, comme vos autres applications. Seul un hachage est conservé.</div></div>
           <div class="field"><label for="emby-host">Emby</label><div class="ctl"><input type="text" id="emby-host" autocomplete="off" spellcheck="false" placeholder="http://192.168.1.10:8096"></div>
@@ -581,11 +598,15 @@ td:nth-child(2){min-width:220px}
             <div class="ctl"><input type="text" id="arr-radarr-key" autocomplete="off" spellcheck="false" placeholder="Clé API Radarr (laisser vide pour garder l'actuelle)"></div>
             <div class="ctl"><button class="btn sm" data-arr="radarr|test">Tester</button><button class="btn sm primary" data-arr="radarr|save">Enregistrer</button><span class="sub" id="arr-radarr-msg"></span></div>
             <div class="hint">Les clés se trouvent dans Sonarr / Radarr, Réglages &gt; Général. Elles ne sont jamais renvoyées à la page (seulement leurs 4 derniers caractères).</div></div>
-          <div class="field"><label>Home Assistant (facultatif)</label><div class="hint">Pas nécessaire : la couleur Tempo est déjà relevée toute seule. Pour l'envoyer quand même depuis Home Assistant : <span class="mono">POST http://&lt;adresse de MouFlencoder&gt;:8300/hook/tempo</span>, en-tête <span class="mono">X-MFE-Secret</span>, corps <span class="mono">{"today":"bleu","tomorrow":"rouge"}</span>.</div>
+          <div class="field"><label>Home Assistant (facultatif)</label><div class="hint">Pas nécessaire : la couleur Tempo est déjà relevée toute seule. Pour l'envoyer quand même depuis Home Assistant : <span class="mono">POST http://192.168.1.10:8300/hook/tempo</span>, en-tête <span class="mono">X-MFE-Secret</span>, corps <span class="mono">{"today":"bleu","tomorrow":"rouge"}</span>.</div>
             <div class="ctl"><button class="btn sm" id="hook-gen">Générer un secret</button><span class="sub" id="hook-state"></span></div>
             <div class="ctl" id="hook-show" hidden><input type="text" id="hook-val" readonly><button class="btn sm" id="hook-copy">Copier</button></div>
             <div class="hint" id="hook-hint" hidden>Ce secret n'est affiché qu'une fois : copiez-le maintenant. Seul son hachage est conservé.</div></div>
-          <div class="field"><label>Corbeille</label><div class="hint">Les originaux restent dans <span class="mono">MouFlencoder/Corbeille (à la racine de la médiathèque)</span> tant que vous ne les supprimez pas ici.</div></div>
+          <div class="field"><label>Corbeille</label><div class="hint">Les originaux restent dans <span class="mono">MouFlencoder/Corbeille</span> (à la racine du NAS) tant que vous ne les supprimez pas ici.</div></div>
+        </div>
+        <div class="card" data-stab="cles">
+          <h2>Sites de sous-titres coréens</h2>
+          <div class="ko-sites-form"><span class="sub">Chargement…</span></div>
         </div>
       </div>
     </section>
@@ -763,6 +784,8 @@ td:nth-child(2){min-width:220px}
   $('#q-all-est').onclick=function(){allKind('estimate','estimation')};$('#q-all-enc').onclick=function(){allKind('encode','encodage')};
   $('#btn-cancel').onclick=function(){modal('Annuler le fichier en cours ?','L\'encodage s\'arrête, l\'original reste intact et rien n\'est remplacé.',function(){post('/api/queue/cancel').then(function(){toast('Annulation demandée')})},'Annuler le fichier')};
   $('#btn-pause').onclick=function(){post('/api/pause',{paused:!(ST&&ST.paused)}).then(function(){toast(ST&&ST.paused?'File relancée':'File en pause : l\'encodage en cours est gelé tout de suite');poll()})};
+  window.MF_toast=toast;
+  window.MF_modal=function(t,p,yes,lbl){modal(t,p,yes,lbl)};
   function modal(t,p,yes,lbl){$('#m-t').textContent=t;$('#m-p').textContent=p;$('#m-yes').textContent=lbl||'Confirmer';modalYes=yes;$('#modal').hidden=false;$('#m-no').focus()}
   $('#m-no').onclick=function(){$('#modal').hidden=true};
   $('#m-yes').onclick=function(){$('#modal').hidden=true;modalYes&&modalYes()};
@@ -781,7 +804,7 @@ td:nth-child(2){min-width:220px}
     [0,6,13].forEach(function(i){s+='<text x="'+x(i)+'" y="'+(H-8)+'" text-anchor="'+(i===13?'end':i===0?'start':'middle')+'">'+(i===13?'Auj.':'J-'+(13-i))+'</text>'});
     s+='<path d="'+line+' L'+x(13)+' '+(H-B)+' L'+x(0)+' '+(H-B)+' Z" fill="var(--gain)" opacity=".13"/><path d="'+line+'" fill="none" stroke="var(--gain)" stroke-width="2.4" stroke-linejoin="round"/><circle cx="'+x(13)+'" cy="'+y(pts[13])+'" r="5" fill="var(--gain)"/></svg>';
     $('#chart').innerHTML=s}
-  var LS={REMPLACE:['Remplacé','ok'],REMUXE:['Remuxé · pistes harmonisées','ok'],REJETE_GAIN:['Refusé · gain trop faible','warn'],IGNORE_ESTIMATION:['Ignoré · estimation','mute'],ESTIMATION:['Estimation','info'],REMPLACE_ANCIEN:['Ancien remplacement (refait ou restauré)','mute'],ERREUR:['Erreur · original intact','bad'],CORBEILLE_SUPPR:['Original supprimé','mute'],DOUBLON_SUPPR:['Doublon SD supprimé','mute'],RESTAURE:['Original restauré','info'],ANOMALIE:['Anomalie','bad']};
+  var LS={REMPLACE:['Remplacé','ok'],REMUXE:['Remuxé · pistes harmonisées','ok'],REJETE_GAIN:['Refusé · gain trop faible','warn'],IGNORE_ESTIMATION:['Ignoré · estimation','mute'],ESTIMATION:['Estimation','info'],REMPLACE_ANCIEN:['Ancien remplacement (refait ou restauré)','mute'],ERREUR:['Erreur · original intact','bad'],CORBEILLE_SUPPR:['Original supprimé','mute'],DOUBLON_SUPPR:['Doublon SD supprimé','mute'],RESTAURE:['Original restauré','info'],ANOMALIE:['Anomalie','bad'],SAGA:['Saga Emby réparée','info']};
   function loadDash(){
     api('/api/stats').then(function(s){
       $('#k-saved').innerHTML=(s.saved_mo>=1000?(s.saved_mo/1000).toFixed(1).replace('.',','):Math.round(s.saved_mo/1000*10)/10).toString().replace('.',',')+'<small>Go</small>';
@@ -799,22 +822,31 @@ td:nth-child(2){min-width:220px}
     if(!s.job)return '<div class="sub">Aucun fichier en cours.'+(s.blocked?' <b>En attente : '+esc(s.blocked)+'</b>':'')+'</div>';
     var nm=s.job.path.split('/').pop();
     return '<div class="title mono" style="font-size:13px;word-break:break-all">'+esc(nm)+'</div><div class="sub" style="margin:4px 0 12px">'+esc(s.step||'')+(s.job.kind==='estimate'?' · estimation':s.job.kind==='remux'?' · remux seul, sans réencodage':' · qp '+s.job.qp)+(s.blocked?' · <b style="color:var(--warn)">en pause : '+esc(s.blocked)+'</b>':'')+((s.throttle||100)<100?' · <b style="color:var(--warn)">ralenti à '+s.throttle+' % pour la chaleur</b>':'')+'</div><div class="film"><i style="width:'+(s.pct||0)+'%"></i></div><div class="stats" style="grid-template-columns:repeat(3,minmax(0,1fr))"><div>Avancement<b>'+Math.round(s.pct||0)+' %</b></div><div>Vitesse<b>'+(s.fps?Math.round(s.fps)+' i/s':'—')+'</b></div><div>Reste<b>'+fmtT(s.eta)+'</b></div><div>Durée<b>'+(s.dur?fmtT(s.dur):'—')+'</b></div><div>Taille d\'origine<b>'+(s.size?fmtMo(s.size):'—')+'</b></div><div>Taille visée<b>'+(s.tgt?'≈ '+fmtMo(s.tgt):'—')+'</b></div></div>'}
+  /* recherche partout (30/11) : sans accents ni ponctuation, tous les mots doivent être présents */
+  var qQ='', QLAST=[], trQ='', TRL=[];
+  function mfNorm(x){return String(x||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[._\-]+/g,' ')}
+  function mfTrouve(q,txt){if(!q)return true;var t=mfNorm(txt);return mfNorm(q).split(/\s+/).every(function(m){return !m||t.indexOf(m)>=0})}
   function renderQueueView(s,q){if(selBusy())return;
     var cur='';
-    if(s.job){var idx=Math.max(0,STEPS.indexOf(s.step)),nm=s.job.path.split('/').pop(),ex=EPS[s.job.path];
+    if(s.job){var idx=Math.max(0,STEPS.findIndex(function(n){return String(s.step||'').indexOf(n)===0})),essai=/2e essai/.test(s.step||''),nm=s.job.path.split('/').pop(),ex=EPS[s.job.path];
       cur='<h2>En cours <span class="tag run">'+esc(s.step||'')+'</span></h2><div class="title mono" style="word-break:break-all">'+esc(nm)+'</div><div class="sub" style="margin:4px 0 14px">'+esc(s.job.path.replace(nm,''))+'</div>';
-      if(s.job.kind!=='estimate'&&s.job.kind!=='remux')cur+='<div class="steps" style="margin-bottom:16px">'+STEPS.map(function(n,i){return '<div class="step '+(i<idx?'done':i===idx?'now':'')+'"><b>'+(i+1)+' · '+n.replace('Pistes, sous-titres et contrôles','Pistes et contrôles')+'</b>'+(i<idx?'terminé':i===idx?(i===2?Math.round(s.pct||0)+' %':'en cours'):'en attente')+'</div>'}).join('')+'</div>';
+      if(s.job.kind!=='estimate'&&s.job.kind!=='remux')cur+='<div class="steps" style="margin-bottom:16px">'+STEPS.map(function(n,i){return '<div class="step '+(i<idx?'done':i===idx?'now':'')+'"><b>'+(i+1)+' · '+n.replace('Pistes, sous-titres et contrôles','Pistes et contrôles')+'</b>'+(i<idx?'terminé':i===idx?(i===2?(essai?'2e essai · ':'')+Math.round(s.pct||0)+' %':'en cours'):'en attente')+'</div>'}).join('')+'</div>';
       cur+='<div class="film"><i style="width:'+(s.pct||0)+'%"></i></div><div class="stats" style="grid-template-columns:repeat(3,minmax(0,1fr))"><div>Durée de l\'épisode<b>'+(s.dur?fmtT(s.dur):'—')+'</b></div><div>Taille visée<b>'+(s.tgt?'≈ '+fmtMo(s.tgt):'—')+'</b></div><div>Vitesse<b>'+(s.fps?Math.round(s.fps)+' i/s':'—')+'</b></div><div>Temps restant<b>'+fmtT(s.eta)+'</b></div><div>Taille d\'origine<b>'+(s.size?fmtMo(s.size):(ex?fmtMo(ex.ep.sz):'—'))+'</b></div><div>Qualité<b>'+(s.job.kind==='estimate'?'estimation':'qp '+s.job.qp)+'</b></div></div>'+(s.blocked?'<div class="note warn" style="margin-top:12px">'+(s.paused?(s.frozen?'Encodage gelé (pause manuelle) : il reprend exactement là où il s\'est arrêté quand tu cliques sur « Reprendre ».':'Pause demandée : l\'étape en cours (vérifications, copie ou remux) se termine, puis plus rien ne démarre. L\'encodage lui-même se gèle tout de suite.'):'En pause : '+esc(s.blocked)+'. Reprise automatique dès que c\'est levé.')+'</div>':'')}
     else cur='<h2>En cours <span class="tag mute">Au repos</span></h2><div class="sub">Aucun fichier en cours.'+(s.blocked?' <b>En attente : '+esc(s.blocked)+'</b>':'')+'</div>';
     $('#q-current').innerHTML=cur;$('#btn-cancel').hidden=!s.job;
-    var l=q.filter(function(x){return x.status==='queued'});
-    $('#qlist').innerHTML=l.length?l.map(function(x,i){return '<div class="qrow"><span class="mono sub qnum">'+(i+1)+'</span><div style="min-width:0"><label class="title mono qname"><input type="checkbox" data-qsel="'+x.id+'" '+(qsel[x.id]?'checked ':'')+'aria-label="Cocher"><span>'+esc(x.name)+'</span></label><div class="sub">'+esc(x.series||x.cat)+' · '+(x.kind==='estimate'?'estimation':x.kind==='remux'?'remux seul (harmonisation)':'qp '+x.qp)+'</div></div><span class="col3">'+(x.kind==='remux'?'':'<span class="seg" role="group" aria-label="Type de traitement"><button data-qk="'+x.id+'|encode" aria-pressed="'+(x.kind!=='estimate')+'">Encoder</button><button data-qk="'+x.id+'|estimate" aria-pressed="'+(x.kind==='estimate')+'">Estimer</button></span>')+'</span><span class="sub col4">en attente</span><span class="ic"><button data-qm="'+x.id+'|top" aria-label="Tout en haut">⤒</button><button data-qm="'+x.id+'|up" aria-label="Monter">↑</button><button data-qm="'+x.id+'|down" aria-label="Descendre">↓</button><button data-qm="'+x.id+'|bottom" aria-label="Tout en bas">⤓</button><button data-qm="'+x.id+'|x" aria-label="Retirer">✕</button></span></div>'}).join(''):'<div class="empty">La file est vide. Cochez des épisodes dans les listes puis « Ajouter à la file ».</div>';updQ()}
-  function loadTrash(){api('/api/trash').then(function(l){$('#c-trash').textContent=l.length||'';
-    $('#trashbody').innerHTML=l.map(function(r){return '<tr><td class="mono" style="font-size:12.5px">'+esc(r.name)+'</td><td>'+esc(r.profil)+'</td><td class="r mono">'+fmtMo(r.avant_mo)+'</td><td class="r mono">'+fmtMo(r.apres_mo)+'</td><td class="r mono up">'+r.gain+' %</td><td class="sub">'+fmtDate(r.ts)+'</td><td class="r" style="white-space:nowrap"><button class="btn sm" data-restore="'+r.id+'">Restaurer</button> <button class="btn sm danger" data-del="'+r.id+'">Supprimer</button></td></tr>'}).join('')||'<tr><td colspan="7" class="empty">La Corbeille est vide.</td></tr>';
-    $('#btn-empty').disabled=!l.length})}
+    var l=q.filter(function(x){return x.status==='queued'}), pos={};QLAST=q;
+    l.forEach(function(x,i){pos[x.id]=i});var tous=l.length;l=l.filter(function(x){return mfTrouve(qQ,x.name+' '+(x.series||'')+' '+(x.path||''))});
+    if(qQ&&tous&&!l.length){$('#qlist').innerHTML='<div class="empty">Rien dans la file ne correspond à « '+esc(qQ)+' ».</div>';return}
+    $('#qlist').innerHTML=l.length?l.map(function(x,i){return '<div class="qrow"><span class="mono sub qnum">'+(pos[x.id]+1)+'</span><div style="min-width:0"><label class="title mono qname"><input type="checkbox" data-qsel="'+x.id+'" '+(qsel[x.id]?'checked ':'')+'aria-label="Cocher"><span>'+esc(x.name)+'</span></label><div class="sub">'+esc(x.series||x.cat)+' · '+(x.kind==='estimate'?'estimation':x.kind==='remux'?'remux seul (harmonisation)':'qp '+x.qp)+'</div></div><span class="col3">'+(x.kind==='remux'?'':'<span class="seg" role="group" aria-label="Type de traitement"><button data-qk="'+x.id+'|encode" aria-pressed="'+(x.kind!=='estimate')+'">Encoder</button><button data-qk="'+x.id+'|estimate" aria-pressed="'+(x.kind==='estimate')+'">Estimer</button></span>')+'</span><span class="sub col4">en attente</span><span class="ic"><button data-qm="'+x.id+'|top" aria-label="Tout en haut">⤒</button><button data-qm="'+x.id+'|up" aria-label="Monter">↑</button><button data-qm="'+x.id+'|down" aria-label="Descendre">↓</button><button data-qm="'+x.id+'|bottom" aria-label="Tout en bas">⤓</button><button data-qm="'+x.id+'|x" aria-label="Retirer">✕</button></span></div>'}).join(''):'<div class="empty">La file est vide. Cochez des épisodes dans les listes puis « Ajouter à la file ».</div>';updQ()}
+  function loadTrash(){api('/api/trash').then(function(l){$('#c-trash').textContent=l.length||'';TRL=l;renderTrash()})}
+  function renderTrash(){var tous=TRL, l=tous.filter(function(r){return mfTrouve(trQ,r.name+' '+(r.path||'')+' '+(r.profil||''))});
+    $('#trashbody').innerHTML=l.map(function(r){return '<tr><td class="mono" style="font-size:12.5px">'+esc(r.name)+'</td><td>'+esc(r.profil)+'</td><td class="r mono">'+fmtMo(r.avant_mo)+'</td><td class="r mono">'+fmtMo(r.apres_mo)+'</td><td class="r mono up">'+r.gain+' %</td><td class="sub">'+fmtDate(r.ts)+'</td><td class="r" style="white-space:nowrap"><button class="btn sm" data-restore="'+r.id+'">Restaurer</button> <button class="btn sm danger" data-del="'+r.id+'">Supprimer</button></td></tr>'}).join('')||'<tr><td colspan="7" class="empty">'+(tous.length?'Rien dans la Corbeille ne correspond à « '+esc(trQ)+' ».':'La Corbeille est vide.')+'</td></tr>';
+    $('#btn-empty').disabled=!tous.length}
   function renderLogF(){var o=[['','Tout'],['REMPLACE','Remplacés'],['REMUXE','Remuxés'],['REJETE_GAIN','Refusés'],['IGNORE_ESTIMATION','Ignorés'],['ESTIMATION','Estimations'],['ERREUR','Erreurs']];$('#logf').innerHTML=o.map(function(x){return '<button data-lf="'+x[0]+'" aria-pressed="'+(logF===x[0])+'">'+x[1]+'</button>'}).join('')}
   function loadLog(){api('/api/registry?statut='+encodeURIComponent(logF)+'&q='+encodeURIComponent(logQ)+'&limit=2000').then(function(r){
     $('#logbody').innerHTML=r.map(function(x){var s=LS[x.statut]||[x.statut,'mute'];return '<tr><td class="sub mono" style="white-space:nowrap">'+fmtDate(x.ts)+'</td><td><span class="tag '+s[1]+'">'+s[0]+'</span></td><td class="mono" style="font-size:12.5px">'+esc(x.name)+(x.detail?'<div class="sub">'+esc(x.detail)+'</div>':'')+'</td><td class="r mono">'+(x.avant_mo?fmtMo(x.avant_mo):'—')+'</td><td class="r mono">'+(x.apres_mo?fmtMo(x.apres_mo):'—')+'</td><td class="r mono '+(x.statut==='REMPLACE'?'up':'')+'">'+(x.gain?x.gain+' %':'—')+'</td><td class="r mono '+(x.statut==='REMPLACE'?'up':'')+'">'+(x.avant_mo&&x.apres_mo&&x.avant_mo>x.apres_mo?fmtMo(x.avant_mo-x.apres_mo):'—')+'</td><td class="r">'+(x.statut==='ESTIMATION'||x.statut==='ERREUR'?'<button class="btn sm" data-enc="'+esc(x.path)+'" data-cat="'+esc(x.profil)+'">Encoder</button>':'')+'</td></tr>'}).join('')||'<tr><td colspan="8" class="empty">Rien dans le registre pour ce filtre.</td></tr>'})}
+  $('#qq').addEventListener('input',function(){qQ=this.value;renderQueueView(ST,QLAST)});
+  $('#trq').addEventListener('input',function(){trQ=this.value;renderTrash()});
   var lqt;$('#logq').addEventListener('input',function(){clearTimeout(lqt);lqt=setTimeout(function(){logQ=$('#logq').value;loadLog()},300)});
 
   /* ---------- réglages ---------- */
@@ -846,10 +878,17 @@ td:nth-child(2){min-width:220px}
     $('#pauses-sum').textContent=p.today_n?'aujourd\'hui : '+p.today_n+' pause'+(p.today_n>1?'s':'')+', '+fmtDur(p.today_s)+' perdues':'aucune pause aujourd\'hui';
     $('#pauses').innerHTML=p.recent.length?p.recent.map(function(x){return '<div class="prow"><div style="min-width:0"><div class="title" style="font-size:13.5px;overflow-wrap:anywhere">'+esc(x.reason)+'</div><div class="sub">'+fmtDate(x.start)+'</div></div><span class="mono">'+fmtDur((x.end||Date.now()/1000)-x.start)+'</span>'+(x.ongoing?'<span class="tag warn">en cours</span>':'')+'</div>'}).join(''):'<div class="empty">Aucune pause enregistrée : la file n\'a jamais été arrêtée par la chaleur, Emby, un jour rouge ou un blocage.</div>'})}
 
+  /* ---------- version (03/12) : le numéro change à chaque mise à jour ; une page restée ouverte propose de recharger ---------- */
+  var VER_PAGE=null;
+  function verif_version(v){$('#ver').textContent='MouFlencoder v'+v;if(VER_PAGE===null){VER_PAGE=v;return}
+    if(v===VER_PAGE||document.getElementById('ver-new'))return;
+    var d=document.createElement('div');d.id='ver-new';d.setAttribute('role','status');d.className='vernew';
+    var s=document.createElement('span');s.textContent='Nouvelle version installée : v'+v;var b=document.createElement('button');b.className='btn sm primary';b.textContent='Recharger';b.onclick=function(){location.reload()};
+    d.appendChild(s);d.appendChild(b);document.body.appendChild(d)}
   /* ---------- état général ---------- */
   var prevJob=null;
   function poll(){return api('/api/state').then(function(s){
-    var oldPaused=ST&&ST.paused;ST=s;if(s.version)$('#ver').textContent='MouFlencoder v'+s.version;
+    var oldPaused=ST&&ST.paused;ST=s;if(s.version)verif_version(s.version);
     var txt=s.job?(s.blocked?(s.paused&&s.frozen?'Gelé · pause manuelle':'En pause · '+s.blocked):'Encodage en cours'):(s.paused?'En pause':(s.blocked?'En attente · '+s.blocked:(s.queue_len?'En attente de départ':'Au repos')));
     $('#state-txt').textContent=txt;$('#state-txt').title=txt;$('#state-dot').className='dot'+((s.paused||s.blocked)?' pause':'');
     $('#chip-temp').textContent=s.temp!=null?Math.round(s.temp)+' °C':'—';$('#chip-nas').textContent=s.nas_free!=null?(s.nas_free/1e12).toFixed(1).replace('.',',')+' To':'—';
@@ -857,6 +896,8 @@ td:nth-child(2){min-width:220px}
     $('#chip-test').hidden=!s.test_mode;
     $('#chip-emby').textContent=!s.emby.ok?'injoignable':(s.emby.playing?s.emby.playing+' lecture'+(s.emby.playing>1?'s':'')+(s.emby.transcoding?' · '+s.emby.transcoding+' transcode':' directe'):'aucune lecture');
     $('#btn-pause span').textContent=s.paused?'Reprendre':'Mettre en pause';
+    var bp=$('#btn-pause');if(bp.dataset.p!==String(!!s.paused)){bp.dataset.p=String(!!s.paused);bp.classList.toggle('primary',!!s.paused);bp.title=s.paused?'Encodage en pause : cliquer pour reprendre':'Mettre l\'encodage et l\'harmonisation en pause (le Dolby Vision a son propre bouton)';bp.setAttribute('aria-label',s.paused?'Reprendre l\'encodage':'Mettre l\'encodage en pause');
+      bp.querySelector('svg').innerHTML=s.paused?'<path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"/>':'<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>'}
     if(!selBusy())$('#live').innerHTML=liveHtml(s);$('#live-tag').className='tag '+(s.job?(s.blocked?'warn':'run'):'mute');$('#live-tag').textContent=s.job?(s.blocked?'En pause':'Encodage'):'Au repos';
     var id=s.job?s.job.id:null;if(prevJob!==null&&id!==prevJob){loadAll();loadDash();loadTrash();pollQueue();if(curView==='log')loadLog()}prevJob=id;
     if(curView==='queue')pollQueue();
@@ -961,7 +1002,12 @@ td:nth-child(2){min-width:220px}
   var mqt;$('#med-q').addEventListener('input',function(){clearTimeout(mqt);mqt=setTimeout(function(){medQ=$('#med-q').value.trim().toLowerCase();medLim=200;if(medMode==='files')loadMedia();else renderMedia()},300)});
 
   /* ---------- navigation, thème ---------- */
-  var views=['dashboard','anime','series','films','media','queue','trash','log','settings'];
+  var views=['dashboard','anime','series','films','media','dv','ko','queue','trash','log','settings'];
+  function stab(t){var l=['enc','quand','pistes','notif','cles'];if(!t){try{t=localStorage.getItem('mf-stab')}catch(e){}}if(l.indexOf(t)<0)t='enc';
+    try{localStorage.setItem('mf-stab',t)}catch(e){}
+    document.querySelectorAll('#stabs [data-stabv]').forEach(function(b){var on=b.dataset.stabv===t;b.classList.toggle('on',on);b.setAttribute('aria-selected',on)});
+    document.querySelectorAll('#v-settings .settings>.card[data-stab]').forEach(function(c){c.classList.toggle('on',c.dataset.stab===t)})}
+  document.getElementById('stabs').addEventListener('click',function(e){var b=e.target.closest('[data-stabv]');if(b)stab(b.dataset.stabv)});
   function show(v){
     if(views.indexOf(v)<0)v='dashboard';curView=v;
     views.forEach(function(x){$('#v-'+x).hidden=(x!==v)});
@@ -972,7 +1018,9 @@ td:nth-child(2){min-width:220px}
     if(v==='anime'||v==='series'||v==='films'){if(LIB[v])renderCat(v);load(v)}
     if(v==='media')loadMedia();
     if(v==='dashboard')loadDash();if(v==='queue'){pollQueue();loadPauses()}if(v==='trash')loadTrash();if(v==='log'){renderLogF();loadLog()}
-    if(v==='settings'){api('/api/settings').then(applySettings);loadEmby()}
+    if(v==='settings'){api('/api/settings').then(applySettings);loadEmby();stab();window.MFKO&&MFKO.sitesForm&&MFKO.sitesForm()}
+    if(window.MFDV){if(v==='dv')MFDV.open();else MFDV.close()}
+    if(window.MFKO){if(v==='ko')MFKO.open();else MFKO.close()}
     updBar();
   }
   $('#btn-menu').addEventListener('click',function(e){e.stopPropagation();var r=$('#rail'),o=!r.classList.contains('open');r.classList.toggle('open',o);this.setAttribute('aria-expanded',o)});
@@ -989,5 +1037,7 @@ td:nth-child(2){min-width:220px}
   show((location.hash||'').replace('#',''));
 })();
 </script>
+<script src="/static/dv.js?v=29"></script>
+<script src="/static/ko.js?v=7"></script>
 </body>
 </html>

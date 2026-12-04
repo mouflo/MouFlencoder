@@ -9,3 +9,12 @@ cp /usr/share/fonts/truetype/msttcorefonts/trebucbd.ttf fonts/trebucbd_0.ttf
 ```
 
 Sans ce fichier, MouFlencoder fonctionne quand même : les ASS sont créés sans police jointe et le lecteur prend une police de remplacement.
+
+## Police coréenne
+
+Le module Coréen joint **NanumGothic Bold** (`NanumGothicBold.ttf`, licence SIL Open Font License) aux fichiers qui ont des sous-titres coréens, car Trebuchet n'a pas les caractères coréens :
+
+```bash
+apt install fonts-nanum
+cp /usr/share/fonts/truetype/nanum/NanumGothicBold.ttf fonts/
+```

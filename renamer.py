@@ -135,9 +135,15 @@ def sonarr_apres(chemin):
 
 # ---------------------------------------------------------------- Radarr (films)
 def radarr_apres(chemin):
-    """Films : seule la team change dans le nom, puis rescan du film par Radarr (s'il est branché)."""
+    """Films : la team change dans le nom (et la langue / le bloc audio s'ils sont devenus faux), puis rescan du film par Radarr (s'il est branché)."""
     p = Path(chemin)
-    nouveau = p.with_name(nom_film(p.name))
+    nom = nom_film(p.name)
+    try:   # la langue (VF2 -> VFF) et le bloc audio du nom suivent les pistes réelles (04/12, voir nomfilm.py)
+        import nomfilm
+        nom = nomfilm.nom_suivant_pistes(nom, nomfilm.pistes(str(p)))[0]
+    except Exception:  # noqa: BLE001  (au pire, seul le nom de la team change, comme avant)
+        pass
+    nouveau = p.with_name(nom)
     if nouveau != p:
         if nouveau.exists():
             raise RuntimeError("un fichier porte déjà le nouveau nom : " + nouveau.name)
@@ -161,6 +167,7 @@ def emby_prevenir(emby_host, ancien, nouveau):
     ups = [{"Path": str(nouveau), "UpdateType": "Created"}]
     if str(ancien) != str(nouveau):
         ups.insert(0, {"Path": str(ancien), "UpdateType": "Deleted"})
+    ups.append({"Path": os.path.dirname(str(nouveau)), "UpdateType": "Modified"})   # le dossier : seul signal qu'Emby suit à coup sûr
     req = urllib.request.Request(emby_host.rstrip("/") + "/Library/Media/Updated", data=json.dumps({"Updates": ups}).encode(), method="POST",
                                  headers={"X-Emby-Token": cle, "Content-Type": "application/json"})
     urllib.request.urlopen(req, timeout=20).read()
@@ -228,6 +235,8 @@ def apres_lot(items, emby_host):
                 if str(c) != str(f):
                     ups.append({"Path": str(c), "UpdateType": "Deleted"})
                 ups.append({"Path": str(f), "UpdateType": "Created"})
+        # le dossier de chaque fichier : Emby ignorait parfois les seuls fichiers (Time Cut 02/12, resté sur l'ancien nom)
+        ups += [{"Path": d, "UpdateType": "Modified"} for d in dict.fromkeys(os.path.dirname(str(f or c)) for c, (f, _e) in res.items())]
         for j in range(0, len(ups), 200):   # une requête par paquet de 200 changements
             try:
                 req = urllib.request.Request(emby_host.rstrip("/") + "/Library/Media/Updated", data=json.dumps({"Updates": ups[j:j + 200]}).encode(), method="POST",

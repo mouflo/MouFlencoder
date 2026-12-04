@@ -16,6 +16,12 @@ app = Flask(__name__, static_folder=None)
 VERSION = (BASE / "VERSION").read_text().strip() if (BASE / "VERSION").exists() else ""
 auth.init_app(app, VERSION)
 emby_settings.init_app(app, BASE, lambda: core.get("emby_host"), lambda h: core.put("emby_host", h), on_change=core.refresh_library_async)
+import dvmod, dvroutes   # module Dolby Vision : hybrides, contrôle et réparation des couches (sa propre file de travaux)
+dvroutes.init_app(app)
+import komod   # module « Coréen » : sous-titres coréens déposés, contrôlés et intégrés aux films
+komod.init_app(app)
+import sagas   # gardien des sagas Emby : remet un film dans ses sagas quand son fichier change de nom (03/12)
+sagas.init_app(app)
 
 
 def hook_ok(given):
@@ -390,6 +396,8 @@ def hook_tempo():
 
 if __name__ == "__main__":
     core.start_worker()
+    dvmod.demarrer()
+    komod.demarrer()
     lib = core.load_library()
     if not lib["items"] or time.time() - lib["ts"] > 6 * 3600:
         core.refresh_library_async()

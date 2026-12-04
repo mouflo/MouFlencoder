@@ -1,5 +1,32 @@
 # Historique
 
+## 1.22 — 4 décembre 2026
+
+Trois semaines de travail sur le **Dolby Vision**, plus plusieurs modules nouveaux. Le détail technique du DV est dans [docs/DOLBY-VISION.md](docs/DOLBY-VISION.md).
+
+- **26/11 → 29/11** — Module Dolby Vision :
+  - contrôle de chaque couche contre les vraies coupes de l'image ;
+  - verdicts OK / DECALE / VARIABLE / MONTAGE / INCOMPATIBLE / INCERTAIN / GENEREE ;
+  - réparation par carte image → image ;
+  - hybride entre deux releases, avec HDR10+ recalé ;
+  - AV1 profil 10 ;
+  - file propre qui partage la place avec l'encodage.
+- **28/11** — Extraction par `mkvextract`, au lieu de `hevc_mp4toannexb` qui recopiait un mauvais PPS. Vérification de **l'image décodée au pixel** (framemd5 sur 3 passages) avant tout remplacement. `-fps_mode passthrough` sur les cadences arrondies.
+- **29/11** — Deux preuves exigées pour un verdict négatif : repères de plan, plus réglages L1, plus suivi de luminosité et scènes HDR10+. Génération d'une couche depuis le HDR10+. Images de preuve.
+- **30/11** — Horodatages d'origine conservés : `timestamps_v2`, puis `--timestamps`, puis `mkvpropedit default-duration`. Gardien anti-gel. Le dernier contrôle suit les renommages.
+- **02/12** — Module Coréen : recherche, synchro et intégration des sous-titres coréens, avec écran de vérification et traduction de contrôle.
+- **03/12** :
+  - écriture unique (vidéo, couche et pistes en un seul remux) ;
+  - Atelier de pistes ;
+  - détection des minutages en double ;
+  - gardien des sagas Emby ;
+  - reconnaissance des génériques (chapitres et images) et des « bulles » ;
+  - reconnaissance du glissement ;
+  - **refonte de la page DV** (À faire / En cours / Terminé, un conseil et un seul bouton par fichier) ;
+  - **relecture des RPU image par image** quand `dovi_tool extract-rpu` en perd (MKV aux horodatages abîmés), avec contrôle CRC32 de chaque RPU ;
+  - numéro de version affiché.
+- **04/12** — Le nom des films suit les pistes après harmonisation (« VF2 » → « VFF », bloc audio corrigé, VF d'abord). Les recontrôles passent automatiquement en tête de file.
+
 ## 1.0.0 — novembre 2026
 
 Première version publique, après trois semaines en production sur une médiathèque de 51 To.

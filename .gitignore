@@ -13,3 +13,8 @@ bin/*
 !bin/README.md
 fonts/*
 !fonts/README.md
+
+# Module Coréen : modèles de traduction et leur environnement Python (plusieurs centaines de Mo, voir trad/modeles/*/README.md)
+trad/venv/
+trad/modeles/*/*
+!trad/modeles/*/README.md

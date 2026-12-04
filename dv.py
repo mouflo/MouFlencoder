@@ -42,11 +42,14 @@ def _frac(v):
 def mkv_hdr_args(i):
     a = ["--colour-matrix", "0:9", "--colour-range", "0:1", "--colour-transfer-characteristics", "0:16", "--colour-primaries", "0:9"]
     m, c = i.get("mastering"), i.get("cll")
-    if m:
+    if m:                                   # chaque élément seulement s'il est là (Verity, 03/12 : couleurs sans luminosité → plantage « max_luminance »)
         f = lambda k: _frac(m[k])
-        a += ["--chromaticity-coordinates", "0:%.5f,%.5f,%.5f,%.5f,%.5f,%.5f" % (f("red_x"), f("red_y"), f("green_x"), f("green_y"), f("blue_x"), f("blue_y")),
-              "--white-colour-coordinates", "0:%.5f,%.5f" % (f("white_point_x"), f("white_point_y")), "--max-luminance", "0:%.4f" % f("max_luminance"), "--min-luminance", "0:%.5f" % f("min_luminance")]
-    if c:
+        if all(k in m for k in ("red_x", "red_y", "green_x", "green_y", "blue_x", "blue_y", "white_point_x", "white_point_y")):
+            a += ["--chromaticity-coordinates", "0:%.5f,%.5f,%.5f,%.5f,%.5f,%.5f" % (f("red_x"), f("red_y"), f("green_x"), f("green_y"), f("blue_x"), f("blue_y")),
+                  "--white-colour-coordinates", "0:%.5f,%.5f" % (f("white_point_x"), f("white_point_y"))]
+        if "max_luminance" in m and "min_luminance" in m:
+            a += ["--max-luminance", "0:%.4f" % f("max_luminance"), "--min-luminance", "0:%.5f" % f("min_luminance")]
+    if c and "max_content" in c and "max_average" in c:
         a += ["--max-content-light", "0:%d" % int(c["max_content"]), "--max-frame-light", "0:%d" % int(c["max_average"])]
     return a
 

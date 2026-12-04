@@ -14,11 +14,48 @@ REG_TSV = MFE_DIR / "Registre" / "registre.tsv"
 WORK = Path(os.environ.get("MFE_WORK", "/var/tmp/mouflencoder"))
 NICE = ["nice", "-n", "19", "ionice", "-c3"]
 QP_BASE = {"anime": 24, "series": 26, "films": 26}
-DEFAULTS = {"cap_anime": 550, "enable_4k": False, "rename_after": False, "target_4k_mbps": 8, "tg_on": True, "tg_done": True, "tg_daily": True, "tg_errors": True, "tg_pause": True, "tg_milestone": True, "tg_daily_hour": 9, "tg_pause_min": 30, "min_saved": 150, "min_pct": 15, "cap_series": 900, "cap_films": 900, "min_gain": 40, "est_min": 30, "test_mode": True,
+DEFAULTS = {"ko_auto": False, "cap_anime": 550, "enable_4k": False, "rename_after": False, "target_4k_mbps": 8, "tg_on": True, "tg_done": True, "tg_daily": True, "tg_errors": True, "tg_pause": True, "tg_milestone": True, "tg_daily_hour": 9, "tg_pause_min": 30, "min_saved": 150, "min_pct": 15, "cap_series": 900, "cap_films": 900, "min_gain": 40, "est_min": 30, "test_mode": True,
             "paused": False, "target_anime": 375, "target_series": 375, "target_films": 375, "qp_max": 26, "skip_x265_mo22": 700, "skip_video_pct": 128, "pause_on_transcode": True, "min_age_min": 15, "temp_max": 92, "temp_cible": 85,
-            "emby_host": os.environ.get("MFE_EMBY_HOST", "http://localhost:8096"), "tempo_unknown_ok": False, "unify_remux": True}
+            "emby_host": os.environ.get("MFE_EMBY_HOST", "http://localhost:8096"), "tempo_unknown_ok": False, "unify_remux": True, "dv_paused": False}
 _lock = threading.RLock()
 _db = None
+# Une seule place pour les gros travaux : l'encodage et le module Dolby Vision ne tournent jamais en même temps.
+# Quand les deux ont du travail, ils alternent à la fin de chaque fichier.
+# Un travail gelé par SA pause manuelle cède la place (il ne consomme plus rien) et la reprend avant de repartir.
+SLOT = threading.Lock()
+WANT = {"enc": False, "dv": False}
+_LAST = {"v": ""}
+_OWNER = {"v": None}
+
+
+def slot_owner():
+    return _OWNER["v"]
+
+
+def slot_take(me):
+    other = "dv" if me == "enc" else "enc"
+    WANT[me] = True
+    if WANT[other] and _LAST["v"] == me:
+        return False                     # l'autre attend et c'était déjà notre tour : on lui laisse la place
+    if not SLOT.acquire(blocking=False):
+        return False
+    WANT[me] = False
+    _LAST["v"] = me
+    _OWNER["v"] = me
+    return True
+
+
+def slot_free(me):
+    """Libère la place seulement si « me » la détient (jamais celle de l'autre)."""
+    if _OWNER["v"] != me:
+        return
+    _OWNER["v"] = None
+    try:
+        SLOT.release()
+    except RuntimeError:
+        pass
+
+
 STATE = {"job": None, "step": "", "pct": 0, "fps": 0, "eta": None, "msg": "", "blocked": "", "cancel": False, "lib_refreshing": False}
 
 
@@ -343,6 +380,15 @@ def hot():
     return f"processeur trop chaud ({t:.0f} °C, reprise sous {lim - 8} °C)" if _HOT["v"] else ""
 
 
+def webvtt_doublons(pr):
+    """Sous-titres que ffmpeg ne sait pas recopier (WebVTT dans un MKV : codec « unknown »), écartés seulement s'ils doublent
+    exactement une piste SRT (même langue, même nombre de répliques) ; sinon l'encodage échoue et l'original reste intact."""
+    tg = lambda x: (x.get("tags", {}).get("language"), x.get("tags", {}).get("NUMBER_OF_FRAMES"))
+    ss = [x for x in pr.get("streams", []) if x.get("codec_type") == "subtitle"]
+    srt = {tg(x) for x in ss if x.get("codec_name") == "subrip" and tg(x)[1]}
+    return [x["index"] for x in ss if x.get("codec_name") in (None, "unknown") and tg(x) in srt]
+
+
 def tempo_day(now=None):
     now = now or datetime.now()
     return (now - timedelta(hours=6)).date().isoformat()
@@ -418,8 +464,9 @@ def hard_block():
     return hot()
 
 
-def allowed_now():
-    if get("paused"):
+def allowed_now(cle_pause="paused"):
+    """cle_pause : pause manuelle à respecter (« paused » pour l'encodage, « dv_paused » pour le module Dolby Vision) ; le reste est commun."""
+    if get(cle_pause):
         return False, "en pause (manuel)"
     hb = hard_block()
     if hb:
@@ -483,6 +530,22 @@ def check_file(path, cat):
     return ""
 
 
+REF_TXT = {"fichier": "même épisode", "saison_team": "même saison, team et codec", "serie_team": "même team et codec dans la série",
+           "saison": "même saison", "serie": "même série", "estimation": "estimation rapide", "cat": "moyenne de la catégorie"}
+
+
+def _note_qp(job):
+    """Pour le registre : codec source (référence des épisodes suivants), d'où vient le qp, et le 2e essai éventuel."""
+    t = ""
+    if job.get("_codec"):
+        t += " ; source " + job["_codec"]
+    if job.get("_ref"):
+        t += " ; qp d'après : " + REF_TXT.get(job["_ref"], job["_ref"])
+    if job.get("_essai"):
+        t += " ; " + job["_essai"]
+    return t
+
+
 def run_estimate(job, qps=None):
     STATE.update(step="Estimation", pct=0, msg="")
     qps = qps or qps_for(job["cat"])
@@ -525,7 +588,7 @@ def encode(job, src, out, dur, hw=False, fps=24.0, reinit=True, mixte=False):
     errf = open(str(out) + ".err", "w")
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=errf, text=True)
     stop = threading.Event()
-    held = {"v": False, "gel": 0.0, "t": 0.0}
+    held = {"v": False, "gel": 0.0, "t": 0.0, "cede": False}
 
     def geler(raison):  # SIGSTOP : l'encodage s'arrête sur place et repartira exactement là où il s'est arrêté
         os.kill(p.pid, signal.SIGSTOP)
@@ -564,7 +627,15 @@ def encode(job, src, out, dur, hw=False, fps=24.0, reinit=True, mixte=False):
                     else:
                         pause_close()  # la pause manuelle n'est pas du temps perdu à mesurer
                 elif held["v"]:
-                    degeler(); pause_close()
+                    if held["cede"] and not slot_take("enc"):   # la place est au Dolby Vision : on repart quand il a fini son fichier
+                        STATE["blocked"] = "Dolby Vision en cours : l'encodage reprend juste après"
+                    else:
+                        held["cede"] = False
+                        degeler(); pause_close()
+                if raison and not hb and held["v"] and not held["cede"] and slot_owner() == "enc":
+                    slot_free("enc")   # pause manuelle et encodage gelé : il cède la place, le Dolby Vision peut tourner
+                    WANT["enc"] = False
+                    held["cede"] = True
             except OSError:  # ffmpeg vient de se terminer
                 break
             stop.wait(1)
@@ -707,6 +778,7 @@ def replace_from_corbeille(orig, newfile):
         if tmp.stat().st_size != size:
             raise RuntimeError("copie incomplète à côté de la version actuelle")
         os.link(dest, side)
+        garder_date(dest, tmp)
     except Exception:
         try: tmp.unlink()
         except OSError: pass
@@ -742,6 +814,7 @@ def replace_original(orig, newfile):
             raise RuntimeError("copie incomplète à côté de l'original")
         if not garde:
             os.link(orig, corb)
+        garder_date(orig, tmp)
     except Exception:
         for f in (tmp,):
             try: f.unlink()
@@ -757,6 +830,13 @@ def replace_original(orig, newfile):
     if dest != orig:
         try: orig.unlink()
         except OSError: pass
+    try:   # sous-titres coréens externes : supprimés seulement s'ils sont bien dans le fichier livré
+        import coreen
+        txt = coreen.ranger_apres_remplacement(orig, dest)
+        if txt:
+            reg("SOUS_TITRES", cat_of(str(dest)), 0, 0, 0, str(dest), txt)
+    except Exception:  # noqa: BLE001
+        pass
     return str(corb)
 
 
@@ -909,13 +989,19 @@ def qp_plafond():
     return max(18, min(28, int(get("qp_max") or 28)))   # plafond de qualité : jamais plus compressé que ce qp
 
 
-def qp_plus_haut(qp, vid, tv, qmax):
+def qp_plus_haut(qp, vid, tv, qmax, seuil=1.25):
     """Vidéo encodée nettement au-dessus de la taille visée : nouveau qp (plus haut) tiré de la taille réellement obtenue ; None = pas de nouvel essai."""
     import math
-    if tv <= 10 or vid <= 1.25 * tv or qp >= qmax:
+    if tv <= 10 or vid <= seuil * tv or qp >= qmax:
         return None
     nq = min(qmax, max(qp + 1, round(qp + math.log(vid / tv) / PENTE)))
     return nq if nq > qp else None
+
+
+def codec_video(path):
+    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name", "-of", "default=nw=1:nk=1", str(path)],
+                       capture_output=True, text=True, timeout=60)
+    return (r.stdout.split() or [""])[0]
 
 
 def choose_qp(job, path, tgt, dur=0, src=None):
@@ -930,6 +1016,8 @@ def choose_qp(job, path, tgt, dur=0, src=None):
     sea = os.path.dirname(path) + "/"                 # dossier de la saison
     ser = os.path.dirname(os.path.dirname(path)) + "/"  # dossier de la série
     team = _team(os.path.basename(path))
+    codec = codec_video(lec)   # même team ET même codec source : une team peut sortir du h264 sur une saison et du h265 sur une autre
+    job["_codec"] = codec
     cle = _cle_ep(path)
     idx = _index_biblio()
     niv = {k: [] for k in ("fichier", "saison_team", "serie_team", "saison", "serie", "cat")}
@@ -955,7 +1043,8 @@ def choose_qp(job, path, tgt, dur=0, src=None):
         qp = int(m.group(1)) if m else (qrej.get(r["path"], 24) if r["statut"] == "REJETE_GAIN" else 24)
         v = (vo / dh) / math.exp(PENTE * (24 - qp)) / ((vs / dh) ** al)   # Mo de vidéo par minute à qp24, corrigé de la taille de la vidéo source
         rt = _team(os.path.basename(cur["p"]))
-        mm = bool(team) and bool(rt) and rt == team
+        mc = re.search(r"source (\w+)", r["detail"] or "")   # codec source noté au registre depuis le 27/11 (inconnu avant : la team seule fait foi)
+        mm = bool(team) and bool(rt) and rt == team and (not mc or mc.group(1) == codec)
         if _cle_ep(cur["p"]) == cle:
             niv["fichier"].append(v)
         if cur["p"].startswith(sea):
@@ -966,8 +1055,29 @@ def choose_qp(job, path, tgt, dur=0, src=None):
             if mm: niv["serie_team"].append(v)
         if r["profil"] == job["cat"]:
             niv["cat"].append(v)
-    # du plus précis au plus général : même saison et même team, même série et même team, même saison, même série, catégorie
-    l = next((sorted(niv[k]) for k in ("fichier", "saison_team", "serie_team", "saison", "serie") if len(niv[k]) >= (1 if k == "fichier" else 3)), sorted(niv["cat"]))
+    # Référence, de la plus fiable à la moins fiable : le même épisode, la même saison avec la même team et le même codec (dès 1 épisode),
+    # la même team et le même codec ailleurs dans la série (dès 2). Une autre team ou un autre codec ne sert jamais de référence :
+    # on fait alors une estimation rapide (3 extraits de 40 s) plutôt qu'un encodage complet sur une prévision fausse.
+    seuils = {"fichier": 1, "saison_team": 1, "serie_team": 2}
+    ref = next((k for k in ("fichier", "saison_team", "serie_team") if len(niv[k]) >= seuils[k]), None)
+    if ref is None and not team:   # pas de team dans le nom : l'ancienne règle (même saison, même série)
+        ref = next((k for k in ("saison", "serie") if len(niv[k]) >= 3), None)
+    est24 = None
+    if ref is None and not job.get("src"):
+        try:
+            old = sql("SELECT size,gains FROM estimates WHERE path=?", (path,), one=True)
+            g = json.loads(old["gains"]).get("24") if old and old["size"] == Path(path).stat().st_size else None
+            if g is None:
+                g = run_estimate(job, [24]).get("24")
+            if g is not None:
+                est24 = avant * (1 - float(g))
+                ref = "estimation"
+        except Exception:  # noqa: BLE001
+            pass
+    if ref is None:
+        ref = "cat"
+    job["_ref"] = ref
+    l = sorted(niv[ref]) if ref in niv else []
     med = l[len(l) // 2] if l else None
     # la taille visée vaut pour la vidéo : un audio lourd (DTS-HD...) s'ajoute à la cible au lieu de manger la qualité vidéo
     echelle = max(0.3, dur / DUREE_REF) if dur > 0 else 1
@@ -977,6 +1087,8 @@ def choose_qp(job, path, tgt, dur=0, src=None):
     STATE["tgt"] = round(cible)
     hist = (aud + med * (max(avant - aud, 20.0) / dmin) ** al * dmin) if med else None   # audio de ce fichier + vidéo prévue à qp24
     repli = max(avant * 0.3, aud + 0.15 * (avant - aud))   # règle sans historique ; un audio très lourd n'écrase plus la vidéo prévue
+    if est24 is not None:
+        hist = est24   # taille totale à qp24 mesurée sur des extraits de CE fichier
     if hist is None or (hist - aud) < 0.5 * (repli - aud):
         # l'historique vient de fichiers à l'audio plus léger : une fois l'audio de celui-ci retiré, il ne reste presque rien pour la vidéo, d'où un qp 14 absurde (sortie plus grosse que l'original)
         s24 = repli
@@ -1000,7 +1112,7 @@ def choose_qp(job, path, tgt, dur=0, src=None):
 def video_packets(p):
     r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-count_packets", "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", str(p)], capture_output=True, text=True, timeout=900)
     try:
-        return int(r.stdout.split()[0])
+        return int(r.stdout.split()[0].split(",")[0])    # ffprobe ajoute parfois une virgule (« 88714, ») selon les données de la piste
     except (ValueError, IndexError):
         return None
 
@@ -1011,9 +1123,25 @@ def emby_modifie(path):
     host, cle = get("emby_host"), os.getenv("EMBY_API_KEY", "")
     if not (host and cle):
         return
-    req = urllib.request.Request(host.rstrip("/") + "/Library/Media/Updated", data=json.dumps({"Updates": [{"Path": str(path), "UpdateType": "Modified"}]}).encode(), method="POST",
+    req = urllib.request.Request(host.rstrip("/") + "/Library/Media/Updated", data=json.dumps({"Updates": [{"Path": str(path), "UpdateType": "Modified"},
+                                                                                      {"Path": os.path.dirname(str(path)), "UpdateType": "Modified"}]}).encode(), method="POST",
                                  headers={"X-Emby-Token": cle, "Content-Type": "application/json"})
     urllib.request.urlopen(req, timeout=20).read()
+
+
+def suivre_dv(ancien, nouveau=None):
+    """Le dernier contrôle Dolby Vision suit le fichier : nouveau nom (« -MouFlo ») et nouvelle taille après une mise au propre des pistes,
+    qui ne touche pas la vidéo. Sans ça, le film réapparaît « non contrôlé » (132 contrôles perdus le 30/11)."""
+    nouveau = str(nouveau or ancien)
+    try:
+        if not os.path.exists(nouveau):
+            return
+        mo = round(os.path.getsize(nouveau) / 2**20)
+        if nouveau != str(ancien) and sql("SELECT 1 FROM dv_last WHERE path=?", (nouveau,), one=True):
+            sql("DELETE FROM dv_last WHERE path=?", (str(ancien),))     # déjà enregistré sous le nouveau nom : on garde celui-là
+        sql("UPDATE dv_last SET path=?, size=? WHERE path=?", (nouveau, mo, str(ancien)))
+    except Exception:  # noqa: BLE001  (table absente si le module DV n'a jamais tourné)
+        pass
 
 
 def renommer_apres(path, cat, actuel=None, discret=False):
@@ -1051,6 +1179,7 @@ def _flush_notifs():
                 if str(final) != str(r["path"]):
                     sql("UPDATE registry SET orig_path=COALESCE(orig_path,path), path=? WHERE path=? AND statut IN ('REMPLACE','REMUXE')", (str(final), r["path"]))
                     sql("UPDATE estimates SET path=? WHERE path=?", (str(final), r["path"]))
+                    suivre_dv(r["path"], final)
                     change = True
             elif not (r["discret"] and "introuvable dans Sonarr" in err):   # remux en série : une série hors Sonarr n'est pas une anomalie
                 reg("ANOMALIE", r["cat"], 0, 0, 0, r["path"], "renommage non fait (le fichier est bien remplacé) : " + err[:200])
@@ -1067,6 +1196,66 @@ def _flush_notifs():
 REMUX_OK = ("Sous le plafond", "Déjà évalué", "Peu de gain", "HDR", "HDR10 · à tester", "Dolby Vision", "Définition > 1080p")   # états non cochables que le remux seul peut harmoniser (HDR, Dolby Vision et 4K compris : la vidéo n'est pas touchée)
 
 
+def lancer_garde(cmd, **kw):
+    """Comme subprocess.run(capture_output=True, text=True), mais la pause manuelle gèle la commande sur place (avec ses sous-programmes),
+    cède la place au Dolby Vision, puis la reprend avant de repartir exactement là où elle s'était arrêtée. L'annulation l'arrête."""
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True, **kw)
+    sortie = {"o": "", "e": ""}
+    lire = [threading.Thread(target=lambda: sortie.__setitem__("o", p.stdout.read()), daemon=True),
+            threading.Thread(target=lambda: sortie.__setitem__("e", p.stderr.read()), daemon=True)]
+    for t in lire:
+        t.start()
+    gel = cede = False
+
+    def sig(n):
+        try:
+            os.killpg(p.pid, n)
+        except OSError:
+            pass
+    while p.poll() is None:
+        if STATE.get("cancel"):
+            if gel:
+                sig(signal.SIGCONT)
+            sig(signal.SIGTERM)
+            break
+        pause = bool(get("paused"))
+        if pause and not gel:
+            sig(signal.SIGSTOP)
+            gel = True
+            STATE.update(blocked="en pause (manuel)", frozen=True)
+        if pause and gel and not cede and slot_owner() == "enc":
+            slot_free("enc")                 # gelé par la pause : le Dolby Vision peut prendre la place
+            WANT["enc"] = False
+            cede = True
+        if not pause and gel:
+            if cede and not slot_take("enc"):
+                STATE["blocked"] = "Dolby Vision en cours : la reprise se fait juste après son fichier"
+            else:
+                cede = False
+                sig(signal.SIGCONT)
+                gel = False
+                STATE.update(blocked="", frozen=False)
+        time.sleep(1)
+    p.wait()
+    for t in lire:
+        t.join(timeout=30)
+    if cede and slot_owner() is None:
+        slot_take("enc")
+    return subprocess.CompletedProcess(cmd, p.returncode, sortie["o"], sortie["e"])
+
+
+def garder_date(ancien, nouveau):
+    """Le nouveau fichier reprend la date de l'ancien PLUS UNE SECONDE (instantané, rien n'est réécrit). Emby fixe la « date d'ajout »
+    d'un nouveau film d'après la date du fichier : sans ça, chaque film renommé « -MouFlo » revient en tête des derniers ajouts (209 films
+    du 28/11 au 02/12). La seconde en plus : sous le même nom, Emby ne relit un fichier que si sa date change (Thor 2013, 02/12 :
+    réparé et harmonisé, mais Emby montrait encore les anciennes pistes)."""
+    try:
+        st = os.stat(ancien)
+        os.utime(nouveau, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000_000))
+    except OSError:
+        pass
+
+
 def replace_in_place(orig, newfile):
     """Remux seul d'un fichier déjà en MKV : copie complète du nouveau fichier à côté, vérifiée en taille, puis renommée sur l'original (renommage atomique :
     l'original reste intact jusqu'au bout). Pas de Corbeille : le remux ne retire aucune piste, les sous-titres SRT d'origine restent dans le fichier."""
@@ -1076,14 +1265,25 @@ def replace_in_place(orig, newfile):
     tmp = Path(str(orig) + ".mfe.tmp")
     size = Path(newfile).stat().st_size
     try:
-        subprocess.run(["cp", str(newfile), str(tmp)], check=True)
+        if lancer_garde(["cp", str(newfile), str(tmp)]).returncode != 0:
+            raise RuntimeError("copie impossible à côté de l'original")
+        if STATE.get("cancel"):
+            raise RuntimeError("annulé")
         if tmp.stat().st_size != size:
             raise RuntimeError("copie incomplète à côté de l'original")
+        garder_date(orig, tmp)
         os.rename(tmp, orig)
     except Exception as e:  # noqa: BLE001
         try: tmp.unlink()
         except OSError: pass
         raise RuntimeError("remplacement refusé par le NAS, original intact : " + str(e))
+    try:   # sous-titres coréens externes : supprimés seulement s'ils sont bien dans le fichier remplacé
+        import coreen
+        txt = coreen.ranger_apres_remplacement(orig, orig)
+        if txt:
+            reg("SOUS_TITRES", cat_of(str(orig)), 0, 0, 0, str(orig), txt)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def check_remux(path):
@@ -1152,12 +1352,12 @@ def run_remux(job, motif=""):
             entree = src
             if mode == "ffmpeg":
                 entree = wd / "pre.mkv"
-                rc = subprocess.run(NICE + ["ffmpeg", "-hide_banner", "-v", "error", "-y", "-i", str(src), "-map", "0", "-map", "-0:d", "-map_metadata", "0", "-map_chapters", "0",
-                                            "-c", "copy", "-c:s", "srt", str(entree)], capture_output=True, text=True)
+                rc = lancer_garde(NICE + ["ffmpeg", "-hide_banner", "-v", "error", "-y", "-i", str(src), "-map", "0", "-map", "-0:d", "-map_metadata", "0", "-map_chapters", "0",
+                                          "-c", "copy", "-c:s", "srt", str(entree)])
                 if rc.returncode != 0 or not entree.exists():
                     derniere = "copie ffmpeg vers MKV impossible : " + rc.stderr.strip()[-160:]
                     continue
-            r = subprocess.run(NICE + [str(BASE / "media.py"), "--post", "series", str(entree), str(entree), str(out)], capture_output=True, text=True)
+            r = lancer_garde(NICE + [str(BASE / "media.py"), "--post", "series", str(entree), str(entree), str(out)], env=dict(os.environ, MFE_ORIG=str(src)))
             txt = (r.stdout + r.stderr).strip()
             if r.returncode == 3:   # le marqueur est déjà posé : rien à faire
                 reg("REMUXE", prof, avant, avant, 0, path, "pistes déjà harmonisées (marqueur présent), rien à faire")
@@ -1184,22 +1384,39 @@ def run_remux(job, motif=""):
                 derniere = "métadonnées vidéo (HDR, Dolby Vision, couleurs) différentes de l'original"
                 out.unlink(missing_ok=True)
                 continue
+            if "DOVI" in ma:   # Dolby Vision : l'image du fichier mis au propre doit être exactement celle de l'original (incident du 28/11)
+                STATE.update(step="Contrôle de l'image (Dolby Vision)", pct=90)
+                rci = lancer_garde(NICE + ["python3", str(BASE / "controle_image.py"), str(src), str(out)])   # processus à part : gelable pendant une pause
+                try:
+                    pb = json.loads((rci.stdout.strip().splitlines() or ["null"])[-1])
+                    if not isinstance(pb, list):
+                        raise ValueError
+                except ValueError:
+                    pb = ["contrôle de l'image impossible : " + (rci.stderr.strip()[-120:] or "pas de réponse")]
+                if pb:
+                    derniere = "image différente de l'original (" + " ; ".join(pb)[:160] + ")"
+                    out.unlink(missing_ok=True)
+                    continue
             break
         else:
             raise RuntimeError("remux : " + derniere + ", original conservé")
         apres = round(out.stat().st_size / 1048576)
         resume = next((l for l in txt.splitlines() if l.startswith("Remux :")), "Remux :")[7:].strip()
         STATE.update(step="Remplacement", pct=99)
-        if nonmkv:
+        retrait = next((l for l in txt.splitlines() if l.startswith("RETRAIT : ")), "")
+        doute = retrait.startswith("RETRAIT : doute")   # piste reconnue par une simple étiquette : l'original est gardé en Corbeille
+        if nonmkv or doute:
             corb = replace_original(path, out)
         else:
             replace_in_place(path, out)
             corb = ""
-        det = "remux seul : " + resume + (" ; converti en MKV, original en corbeille" if nonmkv else " ; remplacé sur place, sans corbeille") + (f" ; {motif}" if motif else "")
+        det = ("remux seul : " + resume + (" ; converti en MKV, original en corbeille" if nonmkv else " ; original en corbeille (retrait à vérifier)" if doute else " ; remplacé sur place, sans corbeille")
+               + (" ; " + retrait[10:] if retrait else "") + (f" ; {motif}" if motif else ""))
         reg("REMUXE", prof, avant, apres, round((1 - apres / avant) * 100) if avant else 0, path, det, corb)
         final = str(src.with_suffix(".mkv"))
         if nonmkv:   # le registre suit le fichier : après conversion son nom se termine par .mkv (l'ancien nom reste dans orig_path pour une restauration)
             sql("UPDATE registry SET orig_path=COALESCE(orig_path,path), path=? WHERE path=? AND statut='REMUXE'", (final, path))
+        suivre_dv(path, final)
         sql("UPDATE queue SET status='done', detail=?, finished=? WHERE id=?",
             (f"remux seul : pistes harmonisées ({avant} Mo → {apres} Mo)" + (f" · {motif}" if motif else ""), time.time(), job["id"]))
         if get("rename_after"):
@@ -1337,7 +1554,7 @@ def run_encode(job):
             fps = 0.0
         fps = fps if fps > 1 else 24.0
         STATE.update(dur=dur, size=avant)
-        job["skip"] = [x["index"] for x in pr.get("streams", []) if x.get("codec_type") == "video" and x.get("disposition", {}).get("attached_pic")]
+        job["skip"] = [x["index"] for x in pr.get("streams", []) if x.get("codec_type") == "video" and x.get("disposition", {}).get("attached_pic")] + webvtt_doublons(pr)
         STATE.update(step="Encodage GPU", pct=0, eta=None, _ot=False)
         enc = wd / "enc.mkv"
         mode = "gpu" if hw_decodable(v0.get("codec_name"), v0.get("pix_fmt")) else "cpu"
@@ -1350,12 +1567,15 @@ def run_encode(job):
             tv = (STATE.get("tgt") or 0) - nonvideo_mb(src)
             vid = enc.stat().st_size / 1048576
             nq, qual = None, ""
-            if tv > 10 and 0 < vid < 0.7 * tv and job["qp"] > 14:
+            fiable = job.get("_ref") in ("fichier", "saison_team")   # référence de la même saison, même team, même codec : on ne refait que sur un gros écart
+            bas, haut = (0.5, 1.6) if fiable else (0.7, 1.25)
+            if tv > 10 and 0 < vid < bas * tv and job["qp"] > 14:
                 nq, qual = max(14, min(job["qp"] - 1, round(job["qp"] - math.log(tv / vid) / PENTE))), "trop petite"
             else:
-                nq = qp_plus_haut(job["qp"], vid, tv, qp_plafond())
+                nq = qp_plus_haut(job["qp"], vid, tv, qp_plafond(), haut)
                 qual = "trop grosse"
             if nq:
+                job["_essai"] = f"2e essai : qp {job['qp']} → {nq} (sortie {qual})"
                 STATE.update(msg=f"sortie {qual} ({round(vid)} Mo de vidéo pour {round(tv)} visés) : nouvel encodage à qp {nq}", pct=0, eta=None, fps=0, step="Encodage GPU (2e essai)")
                 job["_retry"] = True
                 job["qp"] = nq
@@ -1371,12 +1591,12 @@ def run_encode(job):
         gros = enc.stat().st_size / 1048576 + nonvideo_mb(src)
         if gros >= avant:
             apres = round(gros)
-            reg("REJETE_GAIN", prof, avant, apres, round((1 - apres / avant) * 100), path, "sortie plus grosse que l'original (qp %s), original conservé" % job["qp"])
+            reg("REJETE_GAIN", prof, avant, apres, round((1 - apres / avant) * 100), path, "sortie plus grosse que l'original (qp %s), original conservé%s" % (job["qp"], _note_qp(job)))
             sql("UPDATE queue SET status='rejected', detail=?, finished=? WHERE id=?", ("sortie plus grosse que l'original", time.time(), job["id"]))
             remux_apres_saut(job, "sortie plus grosse que l'original")
             return
         out = wd / "final.mkv"
-        r = subprocess.run([str(BASE / "media.py"), "--post", mprof, str(src), str(enc), str(out)], capture_output=True, text=True)
+        r = lancer_garde([str(BASE / "media.py"), "--post", mprof, str(src), str(enc), str(out)], env=dict(os.environ, MFE_ORIG=str(path)))
         if r.returncode != 0 or not out.exists():
             raise RuntimeError("contrôles : " + (r.stdout + r.stderr).strip().splitlines()[-1][:300])
         apres = round(out.stat().st_size / 1048576)
@@ -1384,7 +1604,7 @@ def run_encode(job):
         besoin = get("min_saved") * max(0.3, dur / 1320)
         if (avant - apres) < besoin or gain < get("min_pct"):
             motif = f"économie réelle {avant - apres} Mo < {round(besoin)} Mo requis (pour {round(dur / 60)} min)" if (avant - apres) < besoin else f"gain réel {gain} % < {get('min_pct')} %"
-            reg("REJETE_GAIN", prof, avant, apres, gain, path, motif + ", original conservé")
+            reg("REJETE_GAIN", prof, avant, apres, gain, path, motif + " (qp %s), original conservé%s" % (job["qp"], _note_qp(job)))
             sql("UPDATE queue SET status='rejected', detail=?, finished=? WHERE id=?", (motif, time.time(), job["id"]))
             remux_apres_saut(job, motif)
             return
@@ -1399,7 +1619,7 @@ def run_encode(job):
                 reg("REMPLACE", prof, avant, apres, gain, path, det, str(job["src"]))
         else:
             corb = replace_original(path, out)
-            reg("REMPLACE", prof, avant, apres, gain, path, "qp %s%s, original en corbeille" % (job["qp"], " (plafond de qualité : taille visée non atteinte)" if job.get("_plafond") else ""), corb)
+            reg("REMPLACE", prof, avant, apres, gain, path, "qp %s%s, original en corbeille%s" % (job["qp"], " (plafond de qualité : taille visée non atteinte)" if job.get("_plafond") else "", _note_qp(job)), corb)
         sql("UPDATE queue SET status='done', detail=?, finished=? WHERE id=?", (f"{avant} Mo → {apres} Mo (−{gain} %)", time.time(), job["id"]))
         if get("rename_after"):
             renommer_apres(path, prof, str(Path(path).with_suffix(".mkv")))
@@ -1512,6 +1732,9 @@ def run_job(job):
         STATE.update(job=None, frozen=False, step="", pct=0, fps=0, eta=None, dur=None, size=None, tgt=None, throttle=100)
 
 
+HOLD = None   # fonction (lignes de la file) -> chemins à ne pas traiter encore ; posée par le module Coréen automatique
+
+
 def worker_loop():
     while True:
         try:
@@ -1523,20 +1746,35 @@ def worker_loop():
                 pause_open(why)
             job = None
             if ok:
-                r = sql("SELECT * FROM queue WHERE status='queued' ORDER BY prio DESC, id LIMIT 1", one=True)
+                rows = sql("SELECT * FROM queue WHERE status='queued' ORDER BY prio DESC, id LIMIT 300")
+                try:
+                    tenus = HOLD(rows) if HOLD else set()     # films en vérification coréenne (koauto) : on passe aux suivants
+                except Exception:  # noqa: BLE001
+                    tenus = set()
+                r = next((x for x in rows if x["path"] not in tenus), None)
                 job = dict(r) if r else None
+                if not job and rows:
+                    STATE["blocked"] = f"{len(rows)} film(s) en vérification des sous-titres coréens : ils passent dès qu'elle est finie"
             nq = sql("SELECT COUNT(*) c FROM queue WHERE status='queued'", one=True)["c"]
             tg_surveillance(ok, why, nq)
             tg_quotidien()
             if not job:
+                WANT["enc"] = False
                 if ok and not nq and _SESS["n"] > 0:
                     tg_fin_de_file()
                 flush_notifs(force=True)   # plus rien à traiter : on envoie tout de suite ce qui reste
                 time.sleep(5)
                 continue
+            if not slot_take("enc"):
+                STATE["blocked"] = "contrôle Dolby Vision en cours : l'encodage reprend juste après"
+                time.sleep(3)
+                continue
             if not _SESS["t0"]:
                 _SESS["t0"] = time.time()
-            run_job(job)
+            try:
+                run_job(job)
+            finally:
+                slot_free("enc")
             flush_notifs()   # espacé : au plus toutes les 10 minutes
             _SESS["n"] += 1
             tg_jalon()
@@ -1547,7 +1785,7 @@ def worker_loop():
 
 def start_worker():
     # un redémarrage pendant un traitement remet le fichier en attente (les fichiers temporaires sont dans /var/tmp)
-    sql("UPDATE queue SET status='queued' WHERE status='running'")
+    sql("UPDATE queue SET status='queued' WHERE status NOT IN ('queued','done','skipped','rejected','error','cancelled')")   # en cours ou mis de côté (held8 du 29/11) : de retour en file
     sql("UPDATE pauses SET end=start WHERE end IS NULL")
     shutil.rmtree(WORK, ignore_errors=True)
     WORK.mkdir(parents=True, exist_ok=True)
