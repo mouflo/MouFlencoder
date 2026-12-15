@@ -9,7 +9,7 @@
   var modal=function(t,p,yes,lbl){window.MF_modal?MF_modal(t,p,yes,lbl):(confirm(t+'\n\n'+p)&&yes())};
   var fmtDate=function(ts){if(!ts)return '';var d=new Date(ts*1000);return d.toLocaleDateString('fr-FR',{day:'numeric',month:'short'})+' '+d.toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'})};
   var fmtMin=function(s){s=Math.round(s||0);var h=Math.floor(s/3600),m=Math.floor(s%3600/60);return h?h+' h '+String(m).padStart(2,'0'):m+' min'};
-  var ROOT=null, open_=false, timer=null, D={items:[]}, choix={}, rech={}, exOuv={};
+  var ROOT=null, open_=false, timer=null, D={items:[]}, choix={}, rech={}, exOuv={}, dls={};
   var CSS='\
 #v-ko .kodrop{border:2px dashed var(--line);border-radius:14px;padding:22px 16px;text-align:center;display:grid;gap:10px;justify-items:center;transition:border-color .15s,background .15s}\
 #v-ko .kodrop.on{border-color:var(--accent);background:var(--accent-soft)}\
@@ -42,12 +42,14 @@
 <details class="card kosites" id="ko-sites" style="margin-top:16px"><summary>Sites de sous-titres : comptes et clés <span class="sub" id="ko-sites-etat"></span></summary><div id="ko-sites-corps" class="ko-sites-form" style="margin-top:12px"></div></details>\
 <div id="ko-auto" class="kolist"></div><div id="ko-etat" class="sub" style="margin-top:14px"></div>\
 <div class="kolist" id="ko-list"></div>';
+    disposition();
     var dz=$('#ko-drop');
     ['dragenter','dragover'].forEach(function(ev){dz.addEventListener(ev,function(e){e.preventDefault();dz.classList.add('on')})});
     ['dragleave','drop'].forEach(function(ev){dz.addEventListener(ev,function(e){e.preventDefault();dz.classList.remove('on')})});
     dz.addEventListener('drop',function(e){if(e.dataTransfer&&e.dataTransfer.files.length)envoyer(e.dataTransfer.files)});
     $('#ko-file').addEventListener('change',function(){if(this.files.length)envoyer(this.files);this.value=''});
     ROOT.addEventListener('click',onClick);
+    ROOT.addEventListener('toggle',function(e){var d=e.target;if(d.dataset&&d.dataset.kogrp!==undefined)ouvGroupe[d.dataset.kogrp]=d.open},true);
     ROOT.addEventListener('input',onInput);
     $('#ko-fq').addEventListener('input',function(){var q=this.value;clearTimeout(tq.f);tq.f=setTimeout(function(){if(q.trim().length<2){FR=[];rendF();return}
       api('/api/ko/search?q='+encodeURIComponent(q)).then(function(r){if($('#ko-fq').value===q){FR=r;rendF()}})},300)});
@@ -129,16 +131,21 @@
     if(a.avis==='inutile')return '<div class="koavis">Le film a déjà une piste coréenne bonne et aussi complète : pas besoin de la remplacer.</div>';
     return ''}
   function actions(x){var a=x.analyse||{}, b=[];
+    var envoi=a.avis==='integrer'?'koint':'korep', libEnvoi=envoi==='korep'?'Envoyer à l\'encodeur (remplacer)…':'Envoyer à l\'encodeur…';
     if(x.statut==='pret'){
-      if(a.avis==='integrer')b.push('<button class="btn sm primary" data-koint="'+x.id+'">Intégrer au film…</button>');
-      if(a.avis==='remplacer')b.push('<button class="btn sm primary" data-korep="'+x.id+'">Remplacer la piste coréenne…</button>');
-      if(a.avis==='inutile')b.push('<button class="btn sm" data-korep="'+x.id+'">Remplacer quand même…</button>');}
-    if(x.statut==='refuse'&&a.doute)b.push('<button class="btn sm" data-koforce="'+x.id+'">Ça correspond : intégrer quand même…</button>');
+      if(!x.pose)b.push('<button class="btn sm primary" data-kopose="'+x.id+'">Poser à côté du film…</button>');
+      else{b.push('<button class="btn sm primary" data-'+envoi+'="'+x.id+'">'+libEnvoi+'</button>');b.push('<button class="btn sm" data-kodepose="'+x.id+'">Retirer du film</button>');}}
+    if(x.statut==='refuse'&&a.doute){
+      if(!x.pose)b.push('<button class="btn sm" data-kopose="'+x.id+'">Ça correspond : poser à côté du film…</button>');
+      else{b.push('<button class="btn sm" data-koforce="'+x.id+'">Ça correspond : envoyer à l\'encodeur…</button>');b.push('<button class="btn sm" data-kodepose="'+x.id+'">Retirer du film</button>');}}
     if(x.statut!=='integration'&&x.statut!=='analyse'&&x.statut!=='fait'){
       if(x.film&&x.statut!=='choisir')b.push('<button class="btn sm" data-kochg="'+x.id+'">Autre film</button>');
       if(x.film&&(x.statut==='pret'||x.statut==='refuse'||x.statut==='erreur'))b.push('<button class="btn sm" data-koana="'+x.id+'">Réanalyser</button>');}
     if(x.statut!=='integration'&&x.statut!=='analyse')b.push('<button class="btn sm" data-kooub="'+x.id+'">Retirer de la liste</button>');
-    return b.length?'<div class="koacts">'+b.join('')+'</div>':''}
+    var avecDelai=x.statut==='pret'||(x.statut==='refuse'&&!!a.doute);
+    return (avecDelai?dlHtml(x):'')+(b.length?'<div class="koacts">'+b.join('')+'</div>':'')}
+  function dlHtml(x){return '<div class="krow"><label class="sub" for="kodl-'+x.id+'">Décalage trouvé dans Emby (ms)</label>'+'<input id="kodl-'+x.id+'" class="search" type="number" step="50" inputmode="numeric" data-kodl="'+x.id+'" value="'+(dls[x.id]!=null?dls[x.id]:(x.delai||0))+'"></div>'}
+  document.addEventListener('input',function(e){var t=e.target;if(t&&t.dataset&&t.dataset.kodl!=null)dls[t.dataset.kodl]=t.value});
   var tc=function(s){s=Math.max(0,s||0);var h=Math.floor(s/3600),m=Math.floor(s%3600/60),r=(s%60).toFixed(1);return (h?h+':'+String(m).padStart(2,'0'):m)+':'+r.padStart(4,'0')};
   function exemplesHtml(x){var a=x.analyse;if(!a||!(a.exemples||[]).length)return '';
     var ouvert=a.doute||exOuv[x.id];
@@ -157,19 +164,43 @@
     ((rech[x.id]||{}).r||[]).forEach(function(c){h+='<button class="btn sm kc" data-kopick="'+x.id+'" data-path="'+esc(c.p)+'">'+esc(c.titre)+'</button>'});
     if(choix[x.id])h+='<div class="krow"><button class="btn sm" data-koannul="'+x.id+'">Annuler</button></div>';
     return h+'</div>'}
+  var FILTRE='tous', ouvGroupe={}, NOM_GROUPE=['À traiter','En cours','Terminés','En réserve'];
+  function disposition(){
+    var depot=$('#ko-drop').parentNode, recherche=$('#ko-fq').parentNode, sites=$('#ko-sites');
+    var bar=document.createElement('div');bar.id='ko-bar';bar.className='kobar';
+    var aj=document.createElement('details');aj.id='ko-ajout';aj.className='card kopanel';aj.style.marginTop='16px';
+    aj.innerHTML='<summary>Ajouter un sous-titre <span class="sub">dépôt de fichiers, recherche en ligne, NAS</span></summary>';
+    ROOT.insertBefore(bar,depot);ROOT.insertBefore(aj,depot);
+    aj.appendChild(depot);aj.appendChild(recherche);depot.style.marginTop='12px';recherche.style.marginTop='12px';
+    ROOT.appendChild(sites);
+    var st=document.createElement('style');st.textContent='#v-ko .kobar{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}#v-ko .kopanel>summary{cursor:pointer;font-weight:600}#v-ko details.kogrp{margin-top:14px}#v-ko details.kogrp>summary{cursor:pointer;font-weight:600;padding:4px 0}#v-ko .kogrpc{display:grid;gap:12px;margin-top:10px}';document.head.appendChild(st);
+  }
+  function groupe(x){return x.statut==='reserve'?3:x.statut==='fait'?2:(x.statut==='integration'||x.statut==='analyse'||x.statut==='a_analyser')?1:0}
+  function ordonne(l){return l.filter(function(x){return FILTRE==='tous'||groupe(x)===+FILTRE}).sort(function(a,b){return groupe(a)-groupe(b)})}
+  function groupes(rendus,ordre){var h='',g=-1,n=[0,0,0,0];ordre.forEach(function(x){n[groupe(x)]++});
+    rendus.forEach(function(r,i){var k=groupe(ordre[i]);
+      if(k!==g){if(g>=0)h+='</div></details>';g=k;var ouv=ouvGroupe[k]!==undefined?ouvGroupe[k]:k<2;
+        h+='<details class="kogrp" data-kogrp="'+k+'"'+(ouv||FILTRE!=='tous'?' open':'')+'><summary>'+NOM_GROUPE[k]+' <span class="sub">· '+n[k]+'</span></summary><div class="kogrpc">'}
+      h+=r});
+    if(g>=0)h+='</div></details>';return h}
+  function rendBarre(l){var n=[0,0,0,0];l.forEach(function(x){n[groupe(x)]++});
+    var b=[['tous','Tous',l.length]].concat(NOM_GROUPE.map(function(nm,k){return [String(k),nm,n[k]]}));
+    $('#ko-bar').innerHTML=b.map(function(c){return '<button class="btn sm'+(FILTRE===c[0]?' primary':'')+'" data-kofiltre="'+c[0]+'">'+c[1]+' · '+c[2]+'</button>'}).join('')}
   function render(){if(!ROOT)return;var l=D.items||[];
     var n=l.filter(function(x){return x.statut==='a_analyser'||x.statut==='analyse'}).length;
     $('#ko-etat').textContent=l.length?(l.length+' fichier'+(l.length>1?'s':'')+(n?' · '+n+' à analyser (une lecture complète du film, quelques minutes chacun)':'')):'';
+    rendBarre(l);
     var foc=document.activeElement, fq=foc&&foc.dataset?foc.dataset.koq:null, pos=fq?foc.selectionStart:0;
     var bonG={};l.forEach(function(x){if(x.groupe&&(x.statut==='pret'||x.statut==='integration'||x.statut==='fait'))bonG[x.groupe]=1});
-    $('#ko-list').innerHTML=l.length?l.map(function(x){var e=etat(x);
+    var ordre=ordonne(l);
+    $('#ko-list').innerHTML=ordre.length?groupes(ordre.map(function(x){var e=etat(x);
       if(x.groupe&&bonG[x.groupe]&&(x.statut==='reserve'||x.statut==='refuse')&&!exOuv['c'+x.id])
         return '<div class="card kocompact"><b>'+esc(x.nom)+' <span class="sub">· '+esc((x.source||'').split(':')[0])+' · '+(x.statut==='reserve'?'pas analysé : un autre fichier a déjà passé les contrôles':'refusé')+'</span></b><span class="koacts">'+
           (x.statut==='reserve'?'<button class="btn sm" data-koreserve="'+x.id+'">Analyser quand même</button>':'<button class="btn sm" data-kodet="'+x.id+'">Détails</button>')+'<button class="btn sm" data-kooub="'+x.id+'">Retirer</button></span></div>';
       if(x.statut==='reserve')return '<div class="card kocompact"><b>'+esc(x.nom)+' <span class="sub">· '+esc((x.source||'').split(':')[0])+' · en réserve</span></b><span class="koacts"><button class="btn sm" data-koreserve="'+x.id+'">Analyser</button><button class="btn sm" data-kooub="'+x.id+'">Retirer</button></span></div>';
       return '<div class="card koitem" id="ko-item-'+x.id+'"><div class="kotop"><h3>'+esc(x.nom)+'</h3><span class="tag '+e[1]+'">'+esc(e[0])+'</span></div>'+
         (x.film_nom?'<div class="kofilm">Film : '+esc(x.film_nom)+(x.origine==='nas'?' · trouvé à côté du film sur le NAS':'')+(x.source?' · trouvé sur '+esc(x.source.split(':')[0]):'')+'</div>':'')+
-        (x.statut==='pret'||x.statut==='refuse'||x.statut==='fait'?analyseHtml(x.analyse):'')+avisHtml(x)+(x.statut==='pret'||x.statut==='refuse'?exemplesHtml(x):'')+choixHtml(x)+actions(x)+'</div>'}).join(''):
+        (x.statut==='pret'||x.statut==='refuse'||x.statut==='fait'?analyseHtml(x.analyse):'')+avisHtml(x)+(x.statut==='pret'||x.statut==='refuse'?exemplesHtml(x):'')+choixHtml(x)+actions(x)+'</div>'}),ordre):
       '<div class="card sub">Aucun sous-titre pour l\'instant. Déposez un fichier ci-dessus, ou cherchez ceux qui attendent déjà sur le NAS.</div>';
     if(fq){var i=$('#ko-list [data-koq="'+fq+'"]');if(i){i.focus();try{i.setSelectionRange(pos,pos)}catch(e){}}}}
   // vérification automatique : films retenus en attente de décision (en haut), et vérification en cours
@@ -183,12 +214,14 @@
     var c=l.filter(function(a){return a.etat==='cherche'})[0];
     if(c)h+='<div class="card kosuivi"><b><span class="kospin"></span>Coréen automatique : vérification de '+esc(c.film)+'</b><span class="sub">'+esc(c.detail||'')+' · le film passe dès que c\'est fini, l\'encodeur traite les autres fichiers en attendant</span></div>';
     el.innerHTML=h;el.style.marginTop=h?'16px':'0'}
-  function refresh(){return api('/api/ko/list').then(function(d){D=d;render();rendR();rendA();if(FP&&FP.d)rendP()}).catch(function(){})}
+  function refresh(){if(window.MFPGS&&ROOT){if(!$('#pgs-zone')){var z=document.createElement('div');z.id='pgs-zone';var hd=ROOT.querySelector('.head');hd.parentNode.insertBefore(z,hd.nextSibling)}MFPGS.refresh()}   // 05/12 : films aux sous-titres en image (pgs.js)
+    return api('/api/ko/list').then(function(d){D=d;render();rendR();rendA();if(FP&&FP.d)rendP()}).catch(function(){})}
   var tq={};
   function onInput(e){var i=e.target;if(!i.dataset||!i.dataset.koq)return;var id=i.dataset.koq, q=i.value;rech[id]={q:q,r:(rech[id]||{}).r||[]};clearTimeout(tq[id]);
     tq[id]=setTimeout(function(){if(q.trim().length<2){rech[id].r=[];render();return}api('/api/ko/search?q='+encodeURIComponent(q)).then(function(r){if((rech[id]||{}).q===q){rech[id].r=r;render()}})},300)}
   function trouve(id){return (D.items||[]).filter(function(x){return String(x.id)===String(id)})[0]}
   function onClick(e){var t=e.target, b;
+    if((b=t.closest('[data-kofiltre]'))){FILTRE=b.dataset.kofiltre;render();return}
     if((b=t.closest('[data-kofp]'))){var pth=b.dataset.kofp;FP={p:pth,titre:b.textContent,charge:1};FR=[];rendF();rendP();
       api('/api/ko/liens?path='+encodeURIComponent(pth)).then(function(d){if(!FP||FP.p!==pth)return;if(d.error){toast(d.error);FP=null;rendP();return}FP.charge=0;FP.d=d;rendP()});return}
     if((b=t.closest('[data-kogo]'))){b.disabled=true;b.innerHTML='<span class="kospin"></span>Lancement…';post('/api/ko/chercher',{path:b.dataset.kogo}).then(function(r){if(r.error){toast(r.error);b.disabled=false;rendP();return}refresh()});return}
@@ -201,17 +234,23 @@
     if((b=t.closest('[data-kopick]'))){var id=b.dataset.kopick;post('/api/ko/film',{id:+id,path:b.dataset.path}).then(function(r){if(r.error){toast(r.error);return}delete choix[id];delete rech[id];refresh()});return}
     if((b=t.closest('[data-koex]'))){exOuv[b.dataset.koex]=1;render();return}
     if((b=t.closest('[data-koexf]'))){delete exOuv[b.dataset.koexf];render();return}
+    if((b=t.closest('[data-kopose]'))){var xp=trouve(b.dataset.kopose);if(!xp)return;var dp=parseInt(dls[xp.id]||'0',10)||0;
+      post('/api/ko/poser',{id:xp.id,confirm:true,forcer:xp.statut==='refuse',delai:dp}).then(function(r){toast(r.error||r.msg);refresh()});return}
+    if((b=t.closest('[data-kodepose]'))){var xd=trouve(b.dataset.kodepose);if(!xd)return;
+      modal('Retirer le sous-titre posé ?','Le fichier posé à côté du film est mis à l\'abri dans MouFlencoder/Coreen-a-verifier : rien n\'est supprimé.',
+        function(){post('/api/ko/deposer',{id:xd.id,confirm:true}).then(function(r){toast(r.error||r.msg);refresh()})},'Retirer');return}
     if((b=t.closest('[data-koforce]'))){var xf=trouve(b.dataset.koforce);if(!xf)return;
       modal('Intégrer malgré le doute ?','Film : '+xf.film_nom+'. Vous confirmez, après avoir regardé les exemples, que les répliques coréennes correspondent au film. La piste est ajoutée telle que montrée dans les exemples (recalage compris), sans réencodage ; le doute et votre confirmation sont notés dans le journal.',
-        function(){post('/api/ko/integrer',{id:xf.id,forcer:true,remplacer:!!((xf.analyse||{}).anciennes||[]).length,confirm:true}).then(function(r){toast(r.error||r.msg);refresh()})},'Intégrer quand même');return}
+        function(){post('/api/ko/integrer',{id:xf.id,forcer:true,delai:parseInt(dls[xf.id]||'0',10)||0,remplacer:!!((xf.analyse||{}).anciennes||[]).length,confirm:true}).then(function(r){toast(r.error||r.msg);refresh()})},'Intégrer quand même');return}
     if((b=t.closest('[data-kochg]'))){choix[b.dataset.kochg]=1;render();return}
     if((b=t.closest('[data-koannul]'))){delete choix[b.dataset.koannul];delete rech[b.dataset.koannul];render();return}
     if((b=t.closest('[data-koana]'))){post('/api/ko/reanalyser',{id:+b.dataset.koana}).then(refresh);return}
     if((b=t.closest('[data-kooub]'))){var x0=trouve(b.dataset.kooub);modal('Retirer de la liste ?',(x0&&x0.origine==='nas'?'Le fichier reste à côté du film sur le NAS.':'La copie déposée est supprimée ; rien ne change dans le film.'),function(){post('/api/ko/oublier',{id:+b.dataset.kooub}).then(function(r){if(r.error)toast(r.error);refresh()})},'Retirer');return}
     if((b=t.closest('[data-koint]'))||(b=t.closest('[data-korep]'))){var rep=!!b.dataset.korep, x=trouve(b.dataset.koint||b.dataset.korep);if(!x)return;var a=x.analyse||{};
+      var dl=parseInt(dls[x.id]||'0',10)||0;
       modal(rep?'Remplacer la piste coréenne ?':'Intégrer ce sous-titre ?',
         'Film : '+x.film_nom+'. '+(a.verdict==='RECALE'?'Le recalage mesuré est appliqué. ':'')+'Le film passe en tête de la file : un remux ajoute la piste « Coréen (ASS) », jamais par défaut, sans réencodage, avec les contrôles habituels'+(rep?' ; l\'ancienne piste coréenne est retirée seulement si la nouvelle est validée':'')+'.',
-        function(){post('/api/ko/integrer',{id:x.id,remplacer:rep,confirm:true}).then(function(r){toast(r.error||r.msg);refresh()})},rep?'Remplacer':'Intégrer');return}
+        function(){post('/api/ko/integrer',{id:x.id,remplacer:rep,confirm:true,delai:dl}).then(function(r){toast(r.error||r.msg);refresh()})},rep?'Remplacer':'Intégrer');return}
   }
   // enregistrement des clés : même formulaire dans l'onglet Coréen et dans Réglages > Accès et clés
   document.addEventListener('click',function(e){var b=e.target.closest('[data-kosave]');if(!b)return;var box=b.closest('.ko-sites-form'), o={};

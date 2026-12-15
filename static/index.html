@@ -432,7 +432,8 @@ td:nth-child(2){min-width:220px}
     <button class="nav" data-view="films"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/></svg>Films<span class="cnt" id="c-films"></span></button>
     <button class="nav" data-view="media"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Médiathèque</button>
 <button class="nav" data-view="dv"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="19" height="14" rx="3"/><path d="M7 9v6h1.6a3 3 0 0 0 0-6z"/><path d="M13.2 9l2 6 2-6"/></svg>Dolby Vision<span class="cnt" id="c-dv"></span></button>
-<button class="nav" data-view="ko"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4.5" width="19" height="15" rx="3"/><path d="M6.5 15h5M14 15h3.5M6.5 11.5h3M12 11.5h5.5"/></svg>Coréen</button>
+<button class="nav" data-view="ko"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4.5" width="19" height="15" rx="3"/><path d="M6.5 15h5M14 15h3.5M6.5 11.5h3M12 11.5h5.5"/></svg>Sous-titres</button>
+<button class="nav" data-view="pi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9v6M8 6v12M12 10v4M16 7v10M20 10v4"/></svg>Pistes</button>
     <div class="navlbl">Suivi</div>
     <button class="nav" data-view="queue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg>File d'attente<span class="cnt" id="c-queue"></span></button>
     <button class="nav" data-view="trash"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>Corbeille<span class="cnt" id="c-trash"></span></button>
@@ -497,6 +498,7 @@ td:nth-child(2){min-width:220px}
 
     <section class="page" id="v-dv" hidden></section>
     <section class="page" id="v-ko" hidden></section>
+    <section class="page" id="v-pi" hidden></section>
 
     <section class="page" id="v-queue" hidden>
       <div class="head"><div><h1>File d'attente</h1><p>Un fichier à la fois, à priorité minimale. La file se met en pause toute seule quand Emby transcode la vidéo, un jour Tempo rouge ou si le processeur chauffe trop. Le bouton « Mettre en pause » gèle l'encodage tout de suite et le reprend exactement là où il s'est arrêté.</p></div>
@@ -537,6 +539,14 @@ td:nth-child(2){min-width:220px}
           <div class="field"><label for="s-skip_video_pct">Ne pas encoder si la vidéo est déjà proche de la cible</label><div class="ctl"><input type="range" id="s-skip_video_pct" data-set="skip_video_pct" min="0" max="200" step="2"><span class="val" data-val="skip_video_pct"></span></div><div class="hint">On retire l'audio et les sous-titres du poids du fichier. Si la vidéo restante est sous ce pourcentage de la taille visée (128 % = 480 Mo pour 22 min), le fichier n'est pas encodé : audio très lourd (DTS, TrueHD) ou source déjà très compressée. 0 = toujours encoder.</div></div>
           <div class="field"><label for="s-min_saved">Gain minimum pour remplacer (pour 22 min)</label><div class="ctl"><input type="range" id="s-min_saved" data-set="min_saved" min="50" max="500" step="10"><span class="val" data-val="min_saved"></span></div><div class="hint">Le fichier n'est remplacé que s'il fait gagner au moins cette taille, proportionnellement à sa durée : 150 Mo pour 22 min, 300 Mo pour 44 min, 900 Mo pour 132 min. Sinon l'original reste en place et le refus est noté au registre.</div></div>
           <div class="field"><label for="s-est_min">Estimation : ignorer si le gain estimé est sous</label><div class="ctl"><input type="range" id="s-est_min" data-set="est_min" min="10" max="60" step="1"><span class="val" data-val="est_min"></span></div><div class="hint">L'estimation se trompe d'environ 8 points : on garde une marge sous le seuil réel.</div></div>
+        </div>
+        <div class="card" data-stab="enc">
+          <h2>Nouveaux fichiers <small>traitement automatique</small></h2>
+          <div class="field"><div class="ctl"><input type="checkbox" class="sw" id="s-auto_series" data-set="auto_series" aria-label="Traiter automatiquement les nouveaux épisodes"><label for="s-auto_series" style="font-weight:500">Séries : traiter les nouveaux épisodes</label></div>
+            <div class="hint">Toutes les 30 minutes, MouFlencoder regarde dans Emby ce qui est arrivé (Sonarr ou ajout à la main). Un épisode au-dessus du plafond est encodé, et harmonisé au passage ; sinon il est seulement harmonisé. Il passe en tête de file.</div></div>
+          <div class="field"><div class="ctl"><input type="checkbox" class="sw" id="s-auto_films" data-set="auto_films" aria-label="Traiter automatiquement les nouveaux films"><label for="s-auto_films" style="font-weight:500">Films : harmoniser les nouveaux films</label></div>
+            <div class="hint">Un nouveau film est seulement harmonisé, jamais réencodé. Si les sous-titres coréens automatiques sont actifs (onglet « Pistes et noms »), son coréen est cherché avant son tour ; s'il faut ton avis, Telegram te prévient.</div></div>
+          <div class="field"><label>Avant chaque traitement</label><div class="hint">Le fichier doit être stable depuis l'âge minimum réglé (téléchargement fini), puis passer le contrôle des fichiers abîmés ; un fichier abîmé n'est pas touché et Telegram te prévient. Seuls les fichiers apparus après la mise en route sont traités : l'existant n'est pas rattrapé. Les animes restent gérés par Mouflanimexer.</div></div>
         </div>
         <div class="card" data-stab="enc">
           <h2>Qualité</h2>
@@ -1002,7 +1012,7 @@ td:nth-child(2){min-width:220px}
   var mqt;$('#med-q').addEventListener('input',function(){clearTimeout(mqt);mqt=setTimeout(function(){medQ=$('#med-q').value.trim().toLowerCase();medLim=200;if(medMode==='files')loadMedia();else renderMedia()},300)});
 
   /* ---------- navigation, thème ---------- */
-  var views=['dashboard','anime','series','films','media','dv','ko','queue','trash','log','settings'];
+  var views=['dashboard','anime','series','films','media','dv','ko','pi','queue','trash','log','settings'];
   function stab(t){var l=['enc','quand','pistes','notif','cles'];if(!t){try{t=localStorage.getItem('mf-stab')}catch(e){}}if(l.indexOf(t)<0)t='enc';
     try{localStorage.setItem('mf-stab',t)}catch(e){}
     document.querySelectorAll('#stabs [data-stabv]').forEach(function(b){var on=b.dataset.stabv===t;b.classList.toggle('on',on);b.setAttribute('aria-selected',on)});
@@ -1021,6 +1031,7 @@ td:nth-child(2){min-width:220px}
     if(v==='settings'){api('/api/settings').then(applySettings);loadEmby();stab();window.MFKO&&MFKO.sitesForm&&MFKO.sitesForm()}
     if(window.MFDV){if(v==='dv')MFDV.open();else MFDV.close()}
     if(window.MFKO){if(v==='ko')MFKO.open();else MFKO.close()}
+    if(window.MFPI){if(v==='pi')MFPI.open();else MFPI.close()}
     updBar();
   }
   $('#btn-menu').addEventListener('click',function(e){e.stopPropagation();var r=$('#rail'),o=!r.classList.contains('open');r.classList.toggle('open',o);this.setAttribute('aria-expanded',o)});
@@ -1037,7 +1048,8 @@ td:nth-child(2){min-width:220px}
   show((location.hash||'').replace('#',''));
 })();
 </script>
-<script src="/static/dv.js?v=29"></script>
-<script src="/static/ko.js?v=7"></script>
+<script src="/static/dv.js?v=33"></script>
+<script src="/static/st.js?v=15"></script>
+<script src="/static/pistes.js?v=1"></script>
 </body>
 </html>

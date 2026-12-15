@@ -20,6 +20,9 @@ import dvmod, dvroutes   # module Dolby Vision : hybrides, contrôle et réparat
 dvroutes.init_app(app)
 import komod   # module « Coréen » : sous-titres coréens déposés, contrôlés et intégrés aux films
 komod.init_app(app)
+import pgsmod  # 05/12 : films aux sous-titres seulement en image (PGS) : SRT FR / EN / forcé cherchés, calés, posés, validés
+pgsmod.init_app(app)
+import auto    # 15/12 : nouveaux fichiers (séries, films) repérés dans Emby et traités automatiquement
 import sagas   # gardien des sagas Emby : remet un film dans ses sagas quand son fichier change de nom (03/12)
 sagas.init_app(app)
 
@@ -258,6 +261,7 @@ def api_queue_remove():
 def api_queue_move():
     d = request.get_json(force=True)
     rid = int(d.get("id", 0))
+    core.put("queue_tete", [])      # 09/12 : l'ordre choisi à la main fait foi (voir core._en_tete)
     rows = [r["id"] for r in core.sql("SELECT id FROM queue WHERE status='queued' ORDER BY prio DESC, id")]
     if d.get("dir") in ("top", "bottom"):
         ids = {int(x) for x in d.get("ids", [rid])}
@@ -398,6 +402,8 @@ if __name__ == "__main__":
     core.start_worker()
     dvmod.demarrer()
     komod.demarrer()
+    pgsmod.demarrer()
+    auto.demarrer()
     lib = core.load_library()
     if not lib["items"] or time.time() - lib["ts"] > 6 * 3600:
         core.refresh_library_async()

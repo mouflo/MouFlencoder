@@ -46,6 +46,19 @@ def marquer(path, et, detail=None, **champs):
             core.sql(f"UPDATE ko_auto SET {k}=? WHERE path=?", (v, path))
 
 
+ATTENTE_MAX = 30 * 60   # vérification plus longue : le film passe, le coréen viendra ensuite par un remux (07/12)
+
+
+def _tenus(paths, rows=None):
+    et = {r["path"]: (r["etat"], r["ts"]) for r in core.sql("SELECT path, etat, ts FROM ko_auto")}
+    now = time.time()
+    cherche = {p for p in paths if et.get(p, (None, 0))[0] == "cherche" and now - (et[p][1] or 0) < ATTENTE_MAX}
+    tenus = cherche | {p for p in paths if p not in et}
+    if rows is not None and len(tenus) >= len(rows):   # tout serait retenu : l'encodeur ne tourne jamais à vide
+        tenus = cherche
+    return tenus
+
+
 def retenus(rows):
     """Films de la file à ne pas encore traiter (appelé par la boucle de l'encodeur) : pas encore vérifiés, en cours de vérification,
     ou en attente de la décision de l'utilisateur."""
@@ -55,8 +68,7 @@ def retenus(rows):
     films = [x["path"] for x in rows if x["cat"] == "films"]
     if not films:
         return set()
-    et = {r["path"]: r["etat"] for r in core.sql("SELECT path, etat FROM ko_auto")}
-    return {p for p in films if et.get(p) is None or et.get(p) in ETATS_RETENUS}
+    return _tenus(films, rows)
 
 
 def retenus_dv(rows):
@@ -67,8 +79,7 @@ def retenus_dv(rows):
     films = [x["base"] for x in rows if x["mode"] == "replace" and core.cat_of(x["base"]) == "films"]
     if not films:
         return set()
-    et = {r["path"]: r["etat"] for r in core.sql("SELECT path, etat FROM ko_auto")}
-    return {p for p in films if et.get(p) is None or et.get(p) in ETATS_RETENUS}
+    return _tenus(films)
 
 
 def _nom(p):
@@ -105,7 +116,8 @@ def _avancer(r, poser):
         return
     items = [dict(x) for x in core.sql("SELECT * FROM ko WHERE groupe=? AND statut!='oublie'", (rech["id"],))]
     if not items:
-        marquer(path, "rien", "aucun sous-titre coréen trouvé sur les sites" if rech["etat"] != "erreur" else
+        marquer(path, "rien", "quota du jour des sites atteint : la recherche reprendra (onglet « À faire »)" if rech["etat"] == "quota" else
+                "aucun sous-titre coréen trouvé sur les sites" if rech["etat"] != "erreur" else
                 "sites injoignables : film traité sans coréen")
         return
     bon = next((x for x in items if x["statut"] == "pret"), None)

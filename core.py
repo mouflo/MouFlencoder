@@ -14,7 +14,7 @@ REG_TSV = MFE_DIR / "Registre" / "registre.tsv"
 WORK = Path(os.environ.get("MFE_WORK", "/var/tmp/mouflencoder"))
 NICE = ["nice", "-n", "19", "ionice", "-c3"]
 QP_BASE = {"anime": 24, "series": 26, "films": 26}
-DEFAULTS = {"ko_auto": False, "cap_anime": 550, "enable_4k": False, "rename_after": False, "target_4k_mbps": 8, "tg_on": True, "tg_done": True, "tg_daily": True, "tg_errors": True, "tg_pause": True, "tg_milestone": True, "tg_daily_hour": 9, "tg_pause_min": 30, "min_saved": 150, "min_pct": 15, "cap_series": 900, "cap_films": 900, "min_gain": 40, "est_min": 30, "test_mode": True,
+DEFAULTS = {"auto_series": False, "auto_films": False, "ko_auto": False, "cap_anime": 550, "enable_4k": False, "rename_after": False, "target_4k_mbps": 8, "tg_on": True, "tg_done": True, "tg_daily": True, "tg_errors": True, "tg_pause": True, "tg_milestone": True, "tg_daily_hour": 9, "tg_pause_min": 30, "min_saved": 150, "min_pct": 15, "cap_series": 900, "cap_films": 900, "min_gain": 40, "est_min": 30, "test_mode": True,
             "paused": False, "target_anime": 375, "target_series": 375, "target_films": 375, "qp_max": 26, "skip_x265_mo22": 700, "skip_video_pct": 128, "pause_on_transcode": True, "min_age_min": 15, "temp_max": 92, "temp_cible": 85,
             "emby_host": os.environ.get("MFE_EMBY_HOST", "http://localhost:8096"), "tempo_unknown_ok": False, "unify_remux": True, "dv_paused": False}
 _lock = threading.RLock()
@@ -452,39 +452,74 @@ def set_tempo(today, tomorrow):
     put("tempo_ts", time.time())
 
 
-def hard_block():
-    """Raisons qui arrêtent même un fichier en cours (jamais l'arrêt manuel : lui laisse finir le fichier)."""
-    col, _ = tempo_now()
-    if col == "rouge":
-        return "jour Tempo rouge"
-    if col is None and not get("tempo_unknown_ok"):
-        return "couleur Tempo inconnue (source injoignable ou pas encore annoncée)"
-    if get("pause_on_transcode") and emby_status()["transcoding"]:
+_JOURS = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
+
+
+def reprise_encodage():
+    """Quand l'encodage pourra reprendre, d'après la couleur de demain (journée Tempo = 6 h à 6 h ; rouge = rien, même la nuit ;
+    blanc = de nuit seulement, à partir de 22 h ; bleu = dès 6 h). Texte court pour le bandeau (08/12)."""
+    _, demain = tempo_now()
+    fin = datetime.now() - timedelta(hours=6) + timedelta(days=1)      # jour civil où commence la prochaine journée Tempo
+    auj = datetime.now().date()
+    jour = "aujourd'hui" if fin.date() == auj else "demain" if fin.date() == auj + timedelta(days=1) else _JOURS[fin.weekday()]
+    if demain == "bleu":
+        return f"reprise {jour} à 6h00 (jour bleu)"
+    if demain == "blanc":
+        return f"reprise {jour} à 22h00 (jour blanc : de nuit seulement)"
+    if demain == "rouge":
+        return f"{jour} aussi est rouge : pas d'encodage avant {_JOURS[(fin.weekday() + 1) % 7]} 6h00 au plus tôt"
+    return "reprise selon la couleur de demain (annoncée vers 10h30)"
+
+
+def hard_block(kind="encode"):
+    """Raisons qui arrêtent même un fichier en cours (jamais l'arrêt manuel : lui laisse finir le fichier).
+    08/12 (règle de l'utilisateur) : Tempo ne concerne que l'encodage (carte graphique et processeur à fond) ; un remux consomme peu et
+    passe même un jour rouge. Emby qui transcode et la chaleur valent pour tout."""
+    if kind != "remux":
+        col, _ = tempo_now()
+        if col == "rouge":
+            return "jour Tempo rouge, aucun encodage même la nuit : " + reprise_encodage()
+        if col is None and not get("tempo_unknown_ok"):
+            return "couleur Tempo inconnue (source injoignable ou pas encore annoncée)"
+    if kind != "remux" and get("pause_on_transcode") and emby_status()["transcoding"]:     # 08/12 : un remux ne gêne pas la lecture
         return "Emby transcode la vidéo"
     return hot()
 
 
-def allowed_now(cle_pause="paused"):
-    """cle_pause : pause manuelle à respecter (« paused » pour l'encodage, « dv_paused » pour le module Dolby Vision) ; le reste est commun."""
+def allowed_now(cle_pause="paused", kind="encode"):
+    """cle_pause : pause manuelle à respecter (« paused » pour l'encodage, « dv_paused » pour le module Dolby Vision) ; le reste est commun.
+    kind="remux" : sans les règles Tempo (08/12)."""
     if get(cle_pause):
         return False, "en pause (manuel)"
-    hb = hard_block()
+    hb = hard_block(kind)
     if hb:
         return False, hb
-    if get("test_mode"):
+    if get("test_mode") or kind == "remux":
         return True, ""
     col, _ = tempo_now()
     h = datetime.now().hour
     night = h >= 22 or h < 6
     pending = sql("SELECT COUNT(*) c FROM queue WHERE status='queued' AND kind='encode'", one=True)["c"]
     if col == "blanc" and not night:
-        return False, "jour blanc : de nuit seulement"
+        return False, "jour blanc, encodage de nuit seulement : reprise à 22h00"
     if col == "bleu" and not night and pending < 10:
-        return False, "jour bleu : de nuit en priorité"
+        return False, "jour bleu, encodage de nuit en priorité : reprise à 22h00"
     return True, ""
 
 
 # ------------------------------------------------------------------ file
+def _en_tete(jid):
+    """09/12 : une demande « en tête » passe devant tout ce qui attend, mais les demandes en tête restent dans l'ordre
+    des clics (avant, la dernière passait devant les précédentes : La Bataille de Gaulle, validé le premier, a attendu
+    les 5 films validés après lui). Un réordonnement à la main dans la page vide la liste (queue_tete)."""
+    att = {r["id"]: r["prio"] or 0 for r in sql("SELECT id, prio FROM queue WHERE status='queued'")}
+    tete = [i for i in (get("queue_tete") or []) if i in att and i != jid] + [jid]
+    base = max([p for i, p in att.items() if i not in tete], default=0)
+    for k, i in enumerate(tete):
+        sql("UPDATE queue SET prio=? WHERE id=?", (base + len(tete) - k, i))
+    put("queue_tete", tete)
+
+
 def enqueue(paths, kind="encode", series="", cat="", qp=None, min_gain=None, front=False, src=None):
     n = 0
     for p in paths:
@@ -494,7 +529,8 @@ def enqueue(paths, kind="encode", series="", cat="", qp=None, min_gain=None, fro
         sql("INSERT INTO queue(kind,path,cat,series,qp,min_gain,status,added,src) VALUES(?,?,?,?,?,?,?,?,?)",
             (kind, p, c, series, qp or QP_BASE.get(c, 26), min_gain if min_gain is not None else get("min_gain"), "queued", time.time(), src))
         if front:
-            sql("UPDATE queue SET prio=(SELECT COALESCE(MAX(prio),0)+1 FROM queue) WHERE id=(SELECT MAX(id) FROM queue)")
+            # 08/12 : « en tête » = au-dessus de tout ce qui attend (un réordonnement de la page numérote la file de 1 à N : prio=1 passait en dernier)
+            _en_tete(sql("SELECT MAX(id) m FROM queue", one=True)["m"])
         n += 1
     return n
 
@@ -833,6 +869,13 @@ def replace_original(orig, newfile):
     try:   # sous-titres coréens externes : supprimés seulement s'ils sont bien dans le fichier livré
         import coreen
         txt = coreen.ranger_apres_remplacement(orig, dest)
+        if txt:
+            reg("SOUS_TITRES", cat_of(str(dest)), 0, 0, 0, str(dest), txt)
+    except Exception:  # noqa: BLE001
+        pass
+    try:   # SRT validés du module « Sous-titres en image » (05/12) : retirés seulement s'ils sont dans le fichier livré
+        import pgsmod
+        txt = pgsmod.ranger_apres(orig, dest)
         if txt:
             reg("SOUS_TITRES", cat_of(str(dest)), 0, 0, 0, str(dest), txt)
     except Exception:  # noqa: BLE001
@@ -1284,6 +1327,13 @@ def replace_in_place(orig, newfile):
             reg("SOUS_TITRES", cat_of(str(orig)), 0, 0, 0, str(orig), txt)
     except Exception:  # noqa: BLE001
         pass
+    try:   # SRT validés du module « Sous-titres en image » (05/12) : retirés seulement s'ils sont dans le fichier livré
+        import pgsmod
+        txt = pgsmod.ranger_apres(orig, orig)
+        if txt:
+            reg("SOUS_TITRES", cat_of(str(orig)), 0, 0, 0, str(orig), txt)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def check_remux(path):
@@ -1309,8 +1359,20 @@ def meta_video(path):
     except (ValueError, KeyError, IndexError):
         return None
     d = {k: s.get(k) for k in ("codec_name", "profile", "pix_fmt", "width", "height", "color_range", "color_space", "color_transfer", "color_primaries")}
-    d["side_data"] = s.get("side_data_list", [])
+    d["side_data"] = _valeurs(s.get("side_data_list", []))
     return json.dumps(d, sort_keys=True)
+
+
+def _valeurs(v):
+    """Fractions ramenées à leur valeur : mkvmerge réécrit 3/20 en 5033165/33554432 (même 0,15), ce n'est pas un changement (07/12)."""
+    if isinstance(v, str) and re.fullmatch(r"-?\d+/\d+", v):
+        a, b = (int(x) for x in v.split("/"))
+        return round(a / b, 4) if b else v
+    if isinstance(v, dict):
+        return {k: _valeurs(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_valeurs(x) for x in v]
+    return v
 
 
 def run_remux(job, motif=""):
@@ -1685,7 +1747,8 @@ def tg_quotidien():
     try: free = shutil.disk_usage(NAS_ROOT).free / 2**40
     except OSError: free = 0
     en_att = c("SELECT COUNT(*) c FROM queue WHERE status='queued'")["c"]
-    tg("daily", f"📊 <b>MouFlencoder : bilan des dernières 24 h</b>\n{rem['c']} remplacé(s) : <b>{_go(rem['g'])}</b> gagnés\n{rej} refusé(s)/ignoré(s), {err} erreur(s)\nEn attente : {en_att} fichier(s)\n\nTotal depuis le début : {tot['c']} fichiers, {_go(tot['g'])}\nCorbeille : {_go(st['trash_mo'])} à vider pour libérer l'espace réel\nNAS libre : {free:.1f} To", key="daily", gap=3600)
+    import auto   # 15/12 : nouveaux fichiers traités automatiquement (ligne vide s'il ne s'est rien passé)
+    tg("daily", f"📊 <b>MouFlencoder : bilan des dernières 24 h</b>{auto.resume_24h()}\n{rem['c']} remplacé(s) : <b>{_go(rem['g'])}</b> gagnés\n{rej} refusé(s)/ignoré(s), {err} erreur(s)\nEn attente : {en_att} fichier(s)\n\nTotal depuis le début : {tot['c']} fichiers, {_go(tot['g'])}\nCorbeille : {_go(st['trash_mo'])} à vider pour libérer l'espace réel\nNAS libre : {free:.1f} To", key="daily", gap=3600)
 
 
 def tg_surveillance(ok, why, queued):
@@ -1739,14 +1802,18 @@ def worker_loop():
     while True:
         try:
             ok, why = allowed_now()
-            STATE["blocked"] = "" if ok else why
-            if ok or why.startswith("en pause (manuel)"):
+            ok_rx, why_rx = (True, "") if ok else allowed_now(kind="remux")     # 08/12 : Tempo n'arrête que l'encodage, les remux continuent
+            rx_seuls = not ok and ok_rx and bool(sql("SELECT 1 FROM queue WHERE status='queued' AND kind='remux' LIMIT 1", one=True))
+            if not ok and not ok_rx and why_rx and why_rx != why:     # remux arrêtés par autre chose (Emby qui transcode, chaleur) : c'est ça qu'on affiche
+                why = f"{why_rx} : remux en pause aussi (l'encodage attend : {why})"
+            STATE["blocked"] = "" if ok else (why + " ; les remux continuent") if rx_seuls else why
+            if ok or rx_seuls or why.startswith("en pause (manuel)"):
                 pause_close()
             elif sql("SELECT 1 FROM queue WHERE status='queued' LIMIT 1", one=True):
                 pause_open(why)
             job = None
-            if ok:
-                rows = sql("SELECT * FROM queue WHERE status='queued' ORDER BY prio DESC, id LIMIT 300")
+            if ok or rx_seuls:
+                rows = sql("SELECT * FROM queue WHERE status='queued'" + ("" if ok else " AND kind='remux'") + " ORDER BY prio DESC, id LIMIT 300")
                 try:
                     tenus = HOLD(rows) if HOLD else set()     # films en vérification coréenne (koauto) : on passe aux suivants
                 except Exception:  # noqa: BLE001
@@ -1756,7 +1823,7 @@ def worker_loop():
                 if not job and rows:
                     STATE["blocked"] = f"{len(rows)} film(s) en vérification des sous-titres coréens : ils passent dès qu'elle est finie"
             nq = sql("SELECT COUNT(*) c FROM queue WHERE status='queued'", one=True)["c"]
-            tg_surveillance(ok, why, nq)
+            tg_surveillance(ok or rx_seuls, why, nq)
             tg_quotidien()
             if not job:
                 WANT["enc"] = False
@@ -1780,6 +1847,10 @@ def worker_loop():
             tg_jalon()
         except Exception as e:  # noqa: BLE001
             STATE["msg"] = f"erreur moteur : {e}"
+            import traceback                                   # 08/12 : l'erreur se répétait à chaque tour sans laisser de trace
+            if _SESS.get("derniere_err") != str(e):
+                _SESS["derniere_err"] = str(e)
+                traceback.print_exc()
             time.sleep(10)
 
 

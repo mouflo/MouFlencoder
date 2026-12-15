@@ -139,7 +139,7 @@
     ROOT.innerHTML='\
 <div class="head"><div><h1>Dolby Vision</h1><p><b>À faire</b> : ce qui attend ta décision, avec le bouton qui le fait. <b>Outils</b> : pour lancer toi-même un contrôle, un hybride ou un mélange de pistes.</p></div><div id="dv-pz"></div></div>\
 <div class="dvnav" id="dv-tabs"><div class="seg" role="group" aria-label="Suivi"><button data-dvt="faire" aria-pressed="true">À faire <span class="nb" id="dv-nf"></span></button><button data-dvt="cours" aria-pressed="false">En cours <span class="sub" id="dv-jn"></span></button><button data-dvt="fini" aria-pressed="false">Terminé</button></div>\
-<div class="seg" role="group" aria-label="Outils"><span class="lbl">Outils</span><button class="tabl" data-dvt="ctl" aria-pressed="false"><span class="l">Contrôler mes fichiers</span><span class="s">Contrôler</span></button><button class="tabl" data-dvt="hyb" aria-pressed="false"><span class="l">Créer un hybride</span><span class="s">Hybride</span></button><button class="tabl" data-dvt="ate" aria-pressed="false"><span class="l">Atelier de pistes</span><span class="s">Pistes</span></button></div></div>\
+<div class="seg" role="group" aria-label="Outils"><span class="lbl">Outils</span><button class="tabl" data-dvt="ctl" aria-pressed="false"><span class="l">Contrôler mes fichiers</span><span class="s">Contrôler</span></button><button class="tabl" data-dvt="hyb" aria-pressed="false"><span class="l">Créer un hybride</span><span class="s">Hybride</span></button></div></div>\
 <p class="sub dvaide" id="dv-aide"></p>\
 <div id="dv-run"></div>\
 <div id="dv-p-hyb"></div><div id="dv-p-ate" hidden></div><div id="dv-p-ctl" hidden></div><div id="dv-p-job" hidden></div>\
@@ -153,7 +153,7 @@
   }
   // refonte du 03/12 : « À faire », « En cours » et « Terminé » sont trois vues du même panneau des travaux
   var AIDE={faire:'Chaque fichier dit ce qui se passe et ce qu\'il faut faire : un seul bouton, celui de l\'action conseillée. Les détails techniques sont repliés.',cours:'Ce qui tourne en ce moment et ce qui attend son tour (un travail à la fois, jamais pendant un encodage).',fini:'Les fichiers réglés, et ceux que tu as ignorés.',ctl:'Toute ta bibliothèque Dolby Vision : lance un contrôle de synchro sur un film, une saison ou tout.',hyb:'Mettre la couche Dolby Vision d\'un fichier sur un autre (l\'image n\'est jamais réencodée).',ate:'Garder l\'image d\'un fichier et reprendre les pistes audio / sous-titres d\'un autre.'};
-  function setTab(t){if(t==='job')t='faire';if(!AIDE[t])t='faire';tab=t;var pj=t==='faire'||t==='cours'||t==='fini';
+  function setTab(t){if(t==='job'||t==='ate')t='faire';   /* 08/12 : l'Atelier est devenu la page « Pistes » */if(!AIDE[t])t='faire';tab=t;var pj=t==='faire'||t==='cours'||t==='fini';
     if(pj){jobVue={faire:'voir',cours:'att',fini:jobVue==='cote'?'cote':'ok'}[t]}
     $$('#dv-tabs [data-dvt]').forEach(function(b){b.setAttribute('aria-pressed',b.dataset.dvt===t)});['hyb','ate','ctl'].forEach(function(x){$('#dv-p-'+x).hidden=x!==t});$('#dv-p-job').hidden=!pj;$('#dv-aide').textContent=AIDE[t];
     if(t==='ctl')loadLib();if(pj)renderJobs();try{localStorage.setItem('mf-dv-tab',t)}catch(e){}}
@@ -167,8 +167,10 @@
 <details style="margin-top:8px"><summary class="sub" style="cursor:pointer">Coller un chemin complet</summary><div style="display:flex;gap:6px;margin-top:6px"><input class="search" type="text" data-pp="'+k+'" placeholder="/mnt/media/…" style="flex:1;min-width:0"><button class="btn sm" data-ppgo="'+k+'">Choisir</button></div></details></div>'}
   function buildHyb(){
     $('#dv-p-hyb').innerHTML='\
+<div class="seg" role="group" aria-label="Mode de l\'hybride" style="margin-bottom:14px"><button data-amode="un" aria-pressed="true">Un film ou un épisode</button><button data-amode="lot" aria-pressed="false">Une saison entière</button></div>\
+<div id="hyb-lot" hidden></div><div id="hyb-un">\
 <div class="note" style="margin-bottom:14px"><b>Comment ça marche :</b> choisissez la version que vous gardez (elle reçoit la couche, son image ne change pas), puis le fichier qui contient le Dolby Vision. L\'analyse vérifie tout <b>sans rien modifier</b> : profils, cadence, étalonnage, cadrage, et la synchro image par image (même si un logo ou une scène décale le film). Vous décidez ensuite de fabriquer une copie de test ou de remplacer le fichier (l\'original part en Corbeille).</div>\
-<div class="dvsteps">'+pickCard('base',1,'Fichier de base','La version que vous gardez : HEVC HDR10, sans Dolby Vision (ou avec une couche à remplacer).')+pickCard('src',2,'Fichier qui contient le Dolby Vision','Un WEB-DL, un Blu-ray complet, une autre release… (profils 7, 8 et 10.1 acceptés ; le 5 est impossible).')+'</div>\
+<div class="dvsteps">'+pickCard('base',1,'Fichier de base','La version que vous gardez : HEVC HDR10, sans Dolby Vision (ou avec une couche à remplacer).')+pickCard('src',2,'Fichier qui contient le Dolby Vision','Un WEB-DL, un Blu-ray complet, une autre release… (profils 5, 7, 8 et 10.1 acceptés ; le 5 est converti en 8.1).')+'</div>\
 <div class="card" style="margin-top:16px"><h2><span class="num-step">3</span>Analyse</h2><p class="sub" style="margin:-4px 0 12px">Lecture seule. En 2 à 5 minutes : possible ou non, adaptations prévues (calage, cadrage) et intérêt de l\'hybride (même couche que la vôtre ou pas) — affichés dans « En cours ». Puis 20 à 45 minutes pour vérifier la synchro image par image et les couleurs (les deux films sont relus en entier). Vous pouvez fermer la page : le résultat apparaîtra dans « À faire ».</p>\
 <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center"><button class="btn primary attend" id="dv-analyse" aria-disabled="true">Analyser la paire</button><span class="sub" id="dv-ahint">Choisissez les deux fichiers.</span></div><div id="dv-hres" style="margin-top:14px"></div></div>\
 <details class="card help" style="margin-top:16px"><summary>Comprendre les résultats</summary><dl>\
@@ -179,7 +181,8 @@
 <dt>% des plans pile</dt><dd>Part des changements de plan de la couche qui tombent exactement sur une vraie coupe de l\'image. 80-95 % = excellent (les fondus ne comptent pas). Sous 35 % : la couche ne correspond pas à ce montage.</dd>\
 <dt>Montage différent</dt><dd>Version longue contre version cinéma, scènes ajoutées… Les passages ajoutés n\'auraient aucune donnée Dolby Vision : refusé.</dd>\
 <dt>Étalonnage</dt><dd>Les deux images, une fois alignées, doivent avoir la même luminosité et les mêmes couleurs. Sinon la couche donnerait des couleurs fausses.</dd>\
-<dt>Cadrage</dt><dd>Les bandes noires de la base sont mesurées et la zone active de la couche est réglée en conséquence.</dd></dl></details>';
+<dt>Cadrage</dt><dd>Les bandes noires de la base sont mesurées et la zone active de la couche est réglée en conséquence.</dd></dl></details></div>';
+    buildLot('hyb');
     var tq={};
     $$('[data-pq]',ROOT).forEach(function(inp){inp.addEventListener('input',function(){var k=inp.dataset.pq;clearTimeout(tq[k]);tq[k]=setTimeout(function(){search(k,inp.value)},300)})});
   }
@@ -192,55 +195,62 @@
 <div class="dvsteps">'+pickCard('abase',1,'Fichier gardé','Son image est conservée telle quelle (Dolby Vision compris), avec ses pistes si vous le voulez.')+pickCard('aautre',2,'Autre version du même film','Ses pistes audio et sous-titres peuvent être reprises (même un autre montage de quelques secondes).')+'</div>\
 <div class="card" style="margin-top:16px"><h2><span class="num-step">3</span>Comparer les pistes</h2><p class="sub" style="margin:-4px 0 12px">Lecture seule : les deux images sont relues une fois (10 à 25 minutes, ou quelques secondes si elles ont déjà été lues pour un hybride), puis le son est vérifié à trois endroits. Le résultat s\'affiche ici et dans « À faire ».</p>\
 <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center"><button class="btn primary attend" id="dv-aana" aria-disabled="true">Comparer les pistes</button><span class="sub" id="dv-ahint2">Choisissez les deux fichiers.</span></div><div id="dv-ares" style="margin-top:14px"></div></div></div>';
-    buildLot();
+    buildLot('ate');
     var tq={};
     $$('#dv-p-ate [data-pq]').forEach(function(inp){inp.addEventListener('input',function(){var k=inp.dataset.pq;clearTimeout(tq[k]);tq[k]=setTimeout(function(){search(k,inp.value)},300)})});
   }
-  /* ---------- atelier : saison entière (03/12) ---------- */
-  var LOT={b:null,a:null,id:null,etat:null,sel:{},vu:''};
-  try{LOT.id=+localStorage.getItem('mf-dv-lot')||null}catch(e){}
-  function amode(m){if(!$('#ate-un'))return;$$('#dv-p-ate [data-amode]').forEach(function(b){b.setAttribute('aria-pressed',b.dataset.amode===m)});$('#ate-un').hidden=m!=='un';$('#ate-lot').hidden=m!=='lot';
-    try{localStorage.setItem('mf-dv-amode',m)}catch(e){}if(m==='lot'){lotRecents();lotRefresh()}}
+  /* ---------- saison entière : Atelier (03/12) et Hybride (05/12), même mécanique ---------- */
+  var LOTS={ate:{b:null,a:null,id:null,etat:null,sel:{},vu:''},hyb:{b:null,a:null,id:null,etat:null,sel:{},vu:''}};
+  var LK={ate:{p:'lot',kind:'atelier',kb:'lbase',ls:'mf-dv-lot',lm:'mf-dv-amode'},hyb:{p:'hlot',kind:'hybrid',kb:'hbase',ls:'mf-dv-hlot',lm:'mf-dv-hmode'}};
+  try{LOTS.ate.id=+localStorage.getItem('mf-dv-lot')||null;LOTS.hyb.id=+localStorage.getItem('mf-dv-hlot')||null}catch(e){}
+  function lotK(el){return el&&el.closest&&el.closest('#dv-p-hyb')?'hyb':'ate'}
+  function lq(K,s){return $('#'+LK[K].p+'-'+s)}
+  function amode(K,m){if(!$('#'+K+'-un'))return;$$('#dv-p-'+K+' [data-amode]').forEach(function(b){b.setAttribute('aria-pressed',b.dataset.amode===m)});$('#'+K+'-un').hidden=m!=='un';$('#'+K+'-lot').hidden=m!=='lot';
+    try{localStorage.setItem(LK[K].lm,m)}catch(e){}if(m==='lot'){lotRecents(K);lotRefresh(K)}}
   function dirCard(k,n,titre,sub){return '<div class="card dvpick"><h2><span class="num-step">'+n+'</span>'+titre+'</h2><p class="sub" style="margin:-4px 0 10px">'+sub+'</p>\
 <div class="dvbr-go" style="margin-top:0"><button class="btn sm" data-browse="'+k+'">📁 Choisir un dossier</button></div><div class="dvbr" data-pb="'+k+'" hidden></div><div data-pc="'+k+'"></div></div>'}
-  function buildLot(){$('#ate-lot').innerHTML='<div class="note" style="margin-bottom:14px"><b>Saison entière :</b> choisissez le dossier de la saison dont vous gardez les images, puis le dossier de l\'autre version (par exemple une VOSTFR et une MULTI). Les épisodes sont associés par leur numéro, chacun est calé et vérifié au son séparément (le décalage peut changer d\'un épisode à l\'autre). Vous cochez les pistes <b>une seule fois</b> pour toute la saison.</div>\
-<div class="dvsteps">'+dirCard('lbase',1,'Saison gardée','Les images de ces épisodes sont conservées telles quelles.')+dirCard('lautre',2,'Autre version de la saison','Ses pistes audio et sous-titres peuvent être reprises.')+'</div>\
-<div class="card" style="margin-top:16px"><h2><span class="num-step">3</span>Comparer la saison</h2><div id="lot-prev"><p class="sub" style="margin:0">Choisissez les deux dossiers.</p></div></div>\
-<div id="lot-panel" style="margin-top:16px"></div><div id="lot-recents" style="margin-top:16px"></div>';
-    var m='un';try{m=localStorage.getItem('mf-dv-amode')||'un'}catch(e){}if(m==='lot')amode('lot')}
-  function lotChoisi(k,dir,nb){LOT[k==='lbase'?'b':'a']=dir;$('[data-pb="'+k+'"]').hidden=true;
-    $('[data-pc="'+k+'"]').innerHTML='<div class="chosen"><div class="fn">📁 '+esc(dir.split('/').pop())+'</div><div class="pth">'+esc(dir)+'</div><div class="sub">'+nb+' vidéo'+(nb>1?'s':'')+'</div><div><button class="btn sm" data-browse="'+k+'">Changer</button></div></div>';lotApercu()}
-  function lotApercu(){var box=$('#lot-prev');if(!LOT.b||!LOT.a){box.innerHTML='<p class="sub" style="margin:0">Choisissez les deux dossiers.</p>';return}
-    if(LOT.b===LOT.a){box.innerHTML='<p class="sub" style="margin:0">Choisissez deux dossiers différents.</p>';return}
+  function buildLot(K){var H=K==='hyb',P=LK[K].p;
+    $('#'+K+'-lot').innerHTML=(H?'<div class="note" style="margin-bottom:14px"><b>Saison entière :</b> choisissez le dossier de la saison que vous gardez, puis celui de la version qui a le Dolby Vision (par exemple un WEB-DL). Les épisodes sont associés par leur numéro ; ceux dont la couche est déjà en synchro parfaite sont écartés. Chaque épisode est analysé séparément (synchro, couleurs, cadrage), puis ses pistes audio et sous-titres sont comparées : vous cochez les meilleures <b>une seule fois</b> pour toute la saison. <b>L\'image n\'est jamais réencodée.</b></div>':'<div class="note" style="margin-bottom:14px"><b>Saison entière :</b> choisissez le dossier de la saison dont vous gardez les images, puis le dossier de l\'autre version (par exemple une VOSTFR et une MULTI). Les épisodes sont associés par leur numéro, chacun est calé et vérifié au son séparément (le décalage peut changer d\'un épisode à l\'autre). Vous cochez les pistes <b>une seule fois</b> pour toute la saison.</div>')+
+'<div class="dvsteps">'+(H?dirCard('hbase',1,'Saison gardée','Ses images sont conservées telles quelles et reçoivent la couche Dolby Vision (HEVC HDR10).')+dirCard('hautre',2,'Saison qui contient le Dolby Vision','WEB-DL, autre release… (profils 5, 7, 8 et 10.1). Ses pistes peuvent aussi être reprises.'):dirCard('lbase',1,'Saison gardée','Les images de ces épisodes sont conservées telles quelles.')+dirCard('lautre',2,'Autre version de la saison','Ses pistes audio et sous-titres peuvent être reprises.'))+'</div>\
+<div class="card" style="margin-top:16px"><h2><span class="num-step">3</span>'+(H?'Analyser la saison':'Comparer la saison')+'</h2><div id="'+P+'-prev"><p class="sub" style="margin:0">Choisissez les deux dossiers.</p></div></div>\
+<div id="'+P+'-panel" style="margin-top:16px"></div><div id="'+P+'-recents" style="margin-top:16px"></div>';
+    var m='un';try{m=localStorage.getItem(LK[K].lm)||'un'}catch(e){}if(m==='lot')amode(K,'lot')}
+  function lotChoisi(k,dir,nb){var K=k.charAt(0)==='h'?'hyb':'ate';LOTS[K][k===LK[K].kb?'b':'a']=dir;$('[data-pb="'+k+'"]').hidden=true;
+    $('[data-pc="'+k+'"]').innerHTML='<div class="chosen"><div class="fn">📁 '+esc(dir.split('/').pop())+'</div><div class="pth">'+esc(dir)+'</div><div class="sub">'+nb+' vidéo'+(nb>1?'s':'')+'</div><div><button class="btn sm" data-browse="'+k+'">Changer</button></div></div>';lotApercu(K)}
+  function lotApercu(K){var L=LOTS[K],H=K==='hyb',box=lq(K,'prev');if(!L.b||!L.a){box.innerHTML='<p class="sub" style="margin:0">Choisissez les deux dossiers.</p>';return}
+    if(L.b===L.a){box.innerHTML='<p class="sub" style="margin:0">Choisissez deux dossiers différents.</p>';return}
     box.innerHTML='<p class="sub" style="margin:0"><span class="fzspin"></span> J\'associe les épisodes des deux dossiers…</p>';
-    api('/api/atelier/apparier?b='+encodeURIComponent(LOT.b)+'&a='+encodeURIComponent(LOT.a)).then(function(r){if(r.error){box.innerHTML='<div class="note warn">'+esc(r.error)+'</div>';return}
-      var n=r.paires.length,h='<p style="margin:0 0 8px"><b>'+n+' épisode'+(n>1?'s':'')+' associé'+(n>1?'s':'')+'</b>'+(n?' : '+r.paires.slice(0,40).map(function(x){return (x.s?'S'+String(x.s).padStart(2,'0'):'')+'E'+String(x.e).padStart(2,'0')}).join(', ')+(n>40?'…':''):'')+'</p>';
+    api('/api/atelier/apparier?kind='+LK[K].kind+'&b='+encodeURIComponent(L.b)+'&a='+encodeURIComponent(L.a)).then(function(r){if(r.error){box.innerHTML='<div class="note warn">'+esc(r.error)+'</div>';return}
+      var n=r.paires.length,h='<p style="margin:0 0 8px"><b>'+n+' épisode'+(n>1?'s':'')+' '+(H?'à traiter':'associé'+(n>1?'s':''))+'</b>'+(n?' : '+r.paires.slice(0,40).map(epNom).join(', ')+(n>40?'…':''):'')+'</p>';
+      if(H&&r.deja_bons&&r.deja_bons.length)h+='<p class="sub" style="margin:0 0 6px">✔ Couche déjà en synchro parfaite, écarté'+(r.deja_bons.length>1?'s':'')+' : '+r.deja_bons.map(epNom).join(', ')+'</p>';
       if(r.seul_base.length)h+='<p class="sub" style="margin:0 0 6px">Sans partenaire dans l\'autre version : '+esc(r.seul_base.slice(0,8).join(' · '))+(r.seul_base.length>8?'…':'')+'</p>';
       if(r.seul_autre.length)h+='<p class="sub" style="margin:0 0 6px">Seulement dans l\'autre version : '+esc(r.seul_autre.slice(0,8).join(' · '))+(r.seul_autre.length>8?'…':'')+'</p>';
-      if(n)h+='<p class="sub" style="margin:0 0 10px">Lecture seule : chaque paire d\'épisodes est relue une fois (1 à 3 minutes par épisode en 1080p), puis le son est vérifié. Rien n\'est modifié à cette étape.</p><button class="btn primary" id="lot-go">Comparer la saison ('+n+' épisode'+(n>1?'s':'')+')</button>';
+      if(n)h+='<p class="sub" style="margin:0 0 10px">'+(H?'Lecture seule : les deux fichiers de chaque épisode sont relus en entier (5 à 10 minutes par épisode en 4K, moins s\'ils ont déjà été lus), puis les pistes sont comparées et vérifiées au son. Rien n\'est modifié à cette étape.':'Lecture seule : chaque paire d\'épisodes est relue une fois (1 à 3 minutes par épisode en 1080p), puis le son est vérifié. Rien n\'est modifié à cette étape.')+'</p><button class="btn primary" data-lotgo="'+K+'">'+(H?'Analyser la saison':'Comparer la saison')+' ('+n+' épisode'+(n>1?'s':'')+')</button>';
       box.innerHTML=h})}
-  function lotRecents(){api('/api/atelier/lots').then(function(l){var box=$('#lot-recents');if(!box)return;if(!l.length){box.innerHTML='';return}
-    box.innerHTML='<div class="card"><h2 style="font-size:16px">Saisons récentes</h2><div class="dvbr-l" style="max-height:none">'+l.map(function(x){return '<button class="dvbr-i'+(x.id===LOT.id?' f':'')+'" data-lotopen="'+x.id+'">📺 '+esc(x.serie)+' · '+x.n+' épisodes<small>'+esc(x.base)+' ← '+esc(x.autre)+' · '+fmtDate(x.created)+'</small></button>'}).join('')+'</div></div>'})}
-  function lotRefresh(){if(!LOT.id||$('#ate-lot').hidden||tab!=='ate')return;
-    api('/api/atelier/lot/'+LOT.id).then(function(s){if(s.error){LOT.id=null;$('#lot-panel').innerHTML='';return}var k=JSON.stringify(s);if(k===LOT.vu)return;LOT.vu=k;LOT.etat=s;lotRender()})}
+  function lotRecents(K){api('/api/atelier/lots?kind='+LK[K].kind).then(function(l){var box=lq(K,'recents');if(!box)return;if(!l.length){box.innerHTML='';return}
+    box.innerHTML='<div class="card"><h2 style="font-size:16px">Saisons récentes</h2><div class="dvbr-l" style="max-height:none">'+l.map(function(x){return '<button class="dvbr-i'+(x.id===LOTS[K].id?' f':'')+'" data-lotopen="'+x.id+'">📺 '+esc(x.serie)+' · '+x.n+' épisodes<small>'+esc(x.base)+' ← '+esc(x.autre)+' · '+fmtDate(x.created)+'</small></button>'}).join('')+'</div></div>'})}
+  function lotRefresh(K){var L=LOTS[K],c=$('#'+K+'-lot');if(!L.id||!c||c.hidden||tab!==K)return;
+    api('/api/atelier/lot/'+L.id).then(function(s){if(s.error){L.id=null;lq(K,'panel').innerHTML='';return}var k=JSON.stringify(s);if(k===L.vu)return;L.vu=k;L.etat=s;lotRender(K)})}
   function epNom(x){return (x.s?'S'+String(x.s).padStart(2,'0'):'')+'E'+String(x.e).padStart(2,'0')}
-  function lotRender(){var s=LOT.etat,box=$('#lot-panel');if(!s||!box)return;
+  function syncCourt(t){return (t||'').replace(/^Les deux versions sont calées à l'image près, sans décalage\.$/,'Calé à l\'image près').replace(/^L'autre version est décalée de \d+ image\(s\) \(([\d.]+) s\).*$/,'Recalé de $1 s')}
+  function lotRender(K){var L=LOTS[K],s=L.etat,box=lq(K,'panel'),H=K==='hyb';if(!s||!box)return;
     var fini=s.episodes.filter(function(e){return e.ana&&(e.ana.status==='done'||e.ana.status==='error')}).length,n=s.episodes.length,ref=s.episodes.filter(function(e){return e.refus}).length;
-    var h='<div class="card"><h2 style="font-size:16px;overflow-wrap:anywhere">📺 '+esc(s.base_dir.split('/').slice(-2).join(' / '))+'</h2><p class="sub" style="margin:-4px 0 10px;overflow-wrap:anywhere">Pistes reprises de : '+esc(s.autre_dir.split('/').slice(-2).join(' / '))+'</p>';
-    h+='<p style="margin:0 0 10px">'+(fini<n?'<span class="fzspin"></span> ':'')+'<b>'+fini+' / '+n+'</b> épisodes comparés · <span style="color:var(--gain)">'+s.n_ok+' prêts</span>'+(ref?' · <span style="color:var(--bad)">'+ref+' refusé'+(ref>1?'s':'')+'</span>':'')+'</p><div class="lot-eps">';
+    var h='<div class="card"><h2 style="font-size:16px;overflow-wrap:anywhere">📺 '+esc(s.base_dir.split('/').slice(-2).join(' / '))+'</h2><p class="sub" style="margin:-4px 0 10px;overflow-wrap:anywhere">'+(H?'Couche et pistes reprises de : ':'Pistes reprises de : ')+esc(s.autre_dir.split('/').slice(-2).join(' / '))+'</p>';
+    h+='<p style="margin:0 0 10px">'+(fini<n?'<span class="fzspin"></span> ':'')+'<b>'+fini+' / '+n+'</b> épisodes '+(H?'analysés':'comparés')+' · <span style="color:var(--gain)">'+s.n_ok+' prêts</span>'+(ref?' · <span style="color:var(--bad)">'+ref+' '+(H?'à examiner ou refusé'+(ref>1?'s':''):'refusé'+(ref>1?'s':''))+'</span>':'')+'</p><div class="lot-eps">';
     h+=s.episodes.map(function(e){var a=e.ana,f=e.fab,ic,txt;
-      if(!a){ic='·';txt='Pas encore ajouté'}else if(a.status==='queued'){ic='⏳';txt='En attente'}else if(a.status==='running'){ic='<span class="fzspin"></span>';txt='Comparaison en cours'}
-      else if(e.refus||a.status==='error'){ic='⚠';txt=e.refus||a.summary||'Erreur'}else{ic='✔';txt=(e.sync||'Prêt').replace(/^Les deux versions sont calées à l'image près, sans décalage\.$/,'Calé à l\'image près').replace(/^L'autre version est décalée de \d+ image\(s\) \(([\d.]+) s\).*$/,'Recalé de $1 s')}
+      if(!a){ic='·';txt='Pas encore ajouté'}else if(a.status==='queued'){ic='⏳';txt='En attente'}else if(a.status==='running'){ic='<span class="fzspin"></span>';txt=H?'Analyse en cours (couche, puis pistes)':'Comparaison en cours'}
+      else if(e.refus||a.status==='error'){ic='⚠';txt=e.refus||a.summary||'Erreur'}else{ic='✔';txt=H?(e.dv||'Prêt')+(e.sync?' · son : '+syncCourt(e.sync).replace(/^Calé à l'image près$/,'calé').replace(/^Recalé de /,'recalé de '):''):(syncCourt(e.sync)||'Prêt')}
       var ft=f?(f.status==='queued'?'⏳ fabrication en attente':f.status==='running'?'fabrication en cours':f.status==='done'&&f.verdict==='FAIT'?(f.mode==='test'?'✔ copie de test prête':'✔ remplacé'):'⚠ '+(f.summary||f.status)):'';
       return '<div class="lot-ep'+(e.refus?' bad':'')+'"><b>'+epNom(e)+'</b><span>'+ic+' '+esc(txt)+(ft?'<small>'+esc(ft).replace('fabrication en cours','<span class="fzspin"></span> fabrication en cours')+'</small>':'')+'</span>'+(a&&a.status==='done'?'<button class="btn sm" data-rep="'+a.id+'">Détails</button>':'')+'</div>'}).join('')+'</div>';
-    if(s.n_ok){var row=function(g){var on=LOT.sel[g.id]!==undefined?LOT.sel[g.id]:g.coche,bl=g.bloques>=g.n;
+    if(H&&s.ecartes&&s.ecartes.length)h+='<p class="sub" style="margin:8px 0 0">✔ Écarté'+(s.ecartes.length>1?'s':'')+', couche déjà en synchro parfaite : '+s.ecartes.map(epNom).join(', ')+'</p>';
+    if(s.n_ok){var row=function(g){var on=L.sel[g.id]!==undefined?L.sel[g.id]:g.coche,bl=g.bloques>=g.n;
         return '<label class="pk-r'+(bl?' off':'')+'"><input type="checkbox" data-lotg="'+esc(g.id)+'"'+(on&&!bl?' checked':'')+(bl?' disabled':'')+'><span class="pk-c"><span class="pk-l"><b>'+(g.type==='audio'?'🔊 ':'💬 ')+esc(g.variante)+(g.force?' · forcés':'')+'</b> · '+esc(g.format)+'</span>'+
           '<span class="pk-tags"><span class="tag mute">'+g.n+' / '+s.n_ok+' épisodes</span>'+(g.mieux?'<span class="tag ok">Meilleure ('+g.mieux+')</span>':'')+(g.bloques?'<span class="tag bad">non recalable sur '+g.bloques+'</span>':'')+'</span>'+(g.avis?'<small>'+esc(g.avis)+'</small>':'')+'</span></label>'};
       var gb=s.groupes.filter(function(g){return g.cote==='base'}),ga=s.groupes.filter(function(g){return g.cote!=='base'});
-      h+='<h4>Pistes à garder pour toute la saison</h4><div class="pk"><div class="pk-g"><div class="pk-t">Saison gardée</div>'+gb.map(row).join('')+'</div><div class="pk-g"><div class="pk-t">Autre version</div>'+ga.map(row).join('')+'</div></div>';
-      h+='<p class="sub" style="margin:8px 0 0">Les cases s\'appliquent à chaque épisode prêt. Un épisode qui n\'a pas une piste cochée est fabriqué sans elle ; un épisode refusé n\'est pas touché.</p><div class="dvacts"><button class="btn" data-lotmake="test">Copies de test ('+s.n_ok+' épisode'+(s.n_ok>1?'s':'')+')</button><button class="btn primary" data-lotmake="replace">Remplacer les '+s.n_ok+' épisode'+(s.n_ok>1?'s':'')+'…</button></div>'}
+      if(s.groupes.length)h+='<h4>Pistes à garder pour toute la saison</h4><div class="pk"><div class="pk-g"><div class="pk-t">Saison gardée</div>'+gb.map(row).join('')+'</div><div class="pk-g"><div class="pk-t">'+(H?'Version Dolby Vision':'Autre version')+'</div>'+ga.map(row).join('')+'</div></div>';
+      h+='<p class="sub" style="margin:8px 0 0">'+(H?'Chaque épisode prêt reçoit la couche Dolby Vision de l\'autre version'+(s.groupes.length?' et les pistes cochées (un épisode qui n\'a pas une piste cochée est fabriqué sans elle)':', avec les pistes de ta saison')+'. Les épisodes à examiner ou refusés ne sont pas touchés.':'Les cases s\'appliquent à chaque épisode prêt. Un épisode qui n\'a pas une piste cochée est fabriqué sans elle ; un épisode refusé n\'est pas touché.')+'</p><div class="dvacts"><button class="btn" data-lotmake="test">Copies de test ('+s.n_ok+' épisode'+(s.n_ok>1?'s':'')+')</button><button class="btn primary" data-lotmake="replace">Remplacer les '+s.n_ok+' épisode'+(s.n_ok>1?'s':'')+'…</button></div>'}
     box.innerHTML=h+'</div>'}
-  function lotGroupes(){var g=[];$$('#lot-panel [data-lotg]').forEach(function(i){if(i.checked)g.push(i.dataset.lotg)});return g}
+  function lotGroupes(K){var g=[];$$('#'+LK[K].p+'-panel [data-lotg]').forEach(function(i){if(i.checked)g.push(i.dataset.lotg)});return g}
   var MANQUE={abase:'Choisissez d\'abord le fichier gardé (case 1).',aautre:'Choisissez l\'autre version du film (case 2).',base:'Choisissez d\'abord le fichier de base (case 1).',src:'Choisissez le fichier qui contient le Dolby Vision (case 2).'};
   function manque(k1,k2){return !pick[k1]?k1:!pick[k2]?k2:pick[k1].path===pick[k2].path?'meme':''}
   function phraseManque(m){return m==='meme'?'Les deux cases contiennent le même fichier : changez l\'une des deux.':MANQUE[m]}
@@ -270,9 +280,10 @@
     return {base:b,autre:{ids:a},audio:au}}
   function hybPistes(){document.querySelectorAll('[data-hpistes]:not([data-fait])').forEach(function(el){el.setAttribute('data-fait','1');var id=el.dataset.hpistes;
     api('/api/atelier/hybride/'+id).then(function(c){el.innerHTML='<h4>Pistes audio et sous-titres</h4><p class="sub" style="margin:0 0 8px">Facultatif : tu peux reprendre au passage de meilleures pistes de la source. Par défaut, toutes les pistes de ton fichier sont gardées.</p>'+pistesHtml(c,id)}).catch(function(){el.innerHTML='<h4>Pistes audio et sous-titres</h4><p class="sub">Comparaison indisponible : l\'hybride gardera les pistes de ton fichier.</p>'})})}
-  function search(k,q){var box=$('[data-pr="'+k+'"]');if(q.trim().length<2){box.innerHTML='';return}
+  var sq={};   /* 07/12 : seule la réponse de la DERNIÈRE frappe s'affiche (« Wol » arrivé après « Wolverine » montrait des Wolves) */
+  function search(k,q){var box=$('[data-pr="'+k+'"]');var n=sq[k]=(sq[k]||0)+1;if(q.trim().length<2){box.innerHTML='';return}
     box.innerHTML='<span class="sub">Recherche…</span>';
-    api('/api/dv/search?k='+(k==='aautre'?'src':k)+'&q='+encodeURIComponent(q)).then(function(l){
+    api('/api/dv/search?k='+(k==='aautre'?'src':k)+'&q='+encodeURIComponent(q)).then(function(l){if(n!==sq[k])return;
       if(!l.length){box.innerHTML='<span class="sub">Aucun fichier trouvé (médiathèque, téléchargements et poubelles Sonarr/Radarr).</span>';return}
       box.innerHTML=l.map(function(r){var hint=(r.vr?r.vr+' · ':'')+(r.h?r.h+'p · ':'')+fmtMo(r.sz)+' · '+r.o;return '<button data-pick="'+k+'" data-path="'+esc(r.p)+'">'+esc(r.file)+'<small>'+esc(hint)+'</small></button>'}).join('')})}
   /* ---------- navigateur de dossiers (03/12 : choisir un fichier depuis le téléphone, sans taper de chemin) ---------- */
@@ -291,7 +302,7 @@
       var h='<div class="dvbr-top"><b>📁 '+esc(r.nom)+'</b><button class="btn sm" data-brclose="'+k+'">Fermer</button></div>';
       if(r.chemin)h+='<div class="dvbr-path">'+esc(r.chemin)+'</div>';
       h+='<div class="dvbr-rc">'+r.raccourcis.map(function(x){return '<button class="chip'+(x.p===r.dir?' on':'')+'" data-brdir="'+k+'" data-dir="'+esc(x.p)+'">'+esc(x.n)+'</button>'}).join('')+'</div>'+(r.dossiers.length+r.fichiers.length>12?'<input class="search dvbr-f" type="search" data-brf="'+k+'" placeholder="Filtrer ce dossier ('+(r.dossiers.length+r.fichiers.length)+' éléments)…" aria-label="Filtrer ce dossier">':'')+'<div class="dvbr-l">';
-      var dossier=k==='lbase'||k==='lautre', mv=k==='mv';
+      var dossier=k==='lbase'||k==='lautre'||k==='hbase'||k==='hautre', mv=k==='mv';
       if(mv)h+='<button class="btn primary sm" data-mvici="'+esc(r.dir)+'" style="justify-self:start"'+(r.chemin?'':' disabled')+'>✔ Mettre ici</button>';
       if(dossier)h+='<button class="btn primary sm" data-brpick="'+k+'" data-dir="'+esc(r.dir)+'" data-nb="'+r.fichiers.length+'" style="justify-self:start"'+(r.fichiers.length?'':' disabled')+'>✔ Choisir ce dossier ('+r.fichiers.length+' vidéo'+(r.fichiers.length>1?'s':'')+')</button>';
       if(r.parent!==null)h+='<button class="dvbr-i up" data-brdir="'+k+'" data-dir="'+esc(r.parent)+'">⬆ Dossier parent</button>';
@@ -312,14 +323,14 @@
     ch.push('<span class="tag mute">'+esc((s.codec||'?').toUpperCase())+'</span>');ch.push('<span class="tag mute">'+s.w+'×'+s.h+'</span>');
     ch.push('<span class="tag mute">'+(frac(s.fps)||0).toFixed(3).replace('.',',')+' i/s</span>');
     ch.push(s.transfer==='smpte2084'?'<span class="tag info">HDR10'+(s.mast_max?' · '+Math.round(s.mast_max)+' nits':'')+'</span>':'<span class="tag warn">'+esc(s.transfer||'SDR')+'</span>');
-    ch.push(s.dv?'<span class="tag '+(s.dv===5?'bad':'ok')+'">Dolby Vision '+s.dv+(s.dv_compat!=null?'.'+s.dv_compat:'')+'</span>':'<span class="tag mute">sans Dolby Vision</span>');
+    ch.push(s.dv?'<span class="tag '+(s.dv===5?(k==='src'?'warn':'bad'):'ok')+'">Dolby Vision '+s.dv+(s.dv_compat!=null?'.'+s.dv_compat:'')+'</span>':'<span class="tag mute">sans Dolby Vision</span>');
     if(s.hdr10plus)ch.push('<span class="tag info">HDR10+</span>');
     ch.push('<span class="tag mute">'+fmtMin(s.dur*23.976)+'</span>');ch.push('<span class="tag mute">'+fmtMo(s.size/1048576)+'</span>');
     var warn='';
     if(k==='base'&&s.codec!=='hevc')warn='Une couche ne peut être injectée que dans du HEVC.';
     else if(k==='base'&&s.transfer!=='smpte2084')warn='La base doit être en HDR10.';
     else if(k==='src'&&!s.dv)warn='Ce fichier n\'a pas de couche Dolby Vision.';
-    else if(k==='src'&&s.dv===5)warn='Profil 5 : incompatible avec une image HDR10.';
+    else if(k==='src'&&s.dv===5)warn='Profil 5 : sa couche sera convertie en 8.1 ; ses couleurs ne pouvant pas être comparées, regarde la copie de test sur la télé.';
     else if(k==='base'&&s.dv)warn='Ce fichier a déjà une couche : elle sera remplacée. Pour simplement la vérifier, utilisez « Contrôler mes Dolby Vision ».';
     return '<div class="chosen"><div class="fn">'+esc(s.file)+'</div><div class="pth">'+esc(s.path)+'</div><div class="chips2">'+ch.join('')+'</div>'+(warn?'<div class="note warn" style="padding:8px 10px">'+esc(warn)+'</div>':'')+'<div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn sm" data-unpick="'+k+'">Changer</button><button class="btn sm" data-move="'+esc(s.path)+'">📦 Déplacer…</button></div></div>'}
   function updAnalyse(){var m=manque('base','src');etatBouton($('#dv-analyse'),m);
@@ -505,7 +516,7 @@
   var LOTABLE={valider:1,relancer:1,fix:1,gen:1,strip:1,fixtest:1};
   function serieDe(x){var i=x.titre.lastIndexOf(' · S');return i>0?x.titre.slice(0,i):''}
   function paquets(L){var out=[],idx={};L.forEach(function(x){var c=x.conseil||{},a=c.action||{},s=serieDe(x);
-    if(!s||!LOTABLE[a.type]){out.push([x]);return}var k=s+'|'+c.groupe+'|'+a.type+'|'+(a.mode||'');if(idx[k]==null){idx[k]=out.length;out.push([])}out[idx[k]].push(x)});return out}
+    if(!s||!LOTABLE[a.type]){out.push([x]);return}var k=s+'|'+c.groupe+'|'+a.type+'|'+(a.mode||'')+'|'+(c.faire||'');   /* 08/12 : même bouton mais conseil différent (Mandalorian S02E08) : carte à part */if(idx[k]==null){idx[k]=out.length;out.push([])}out[idx[k]].push(x)});return out}
   function imgPassage(id){return id?'<a class="fimg" href="/api/dv/planche/'+id+'?fin=1" target="_blank" rel="noopener" title="Ouvrir en grand"><img src="/api/dv/planche/'+id+'?fin=1" alt="Images du passage décalé" loading="lazy"><span class="sub">Images du passage décalé : touche pour agrandir</span></a>':''}
   function carteSerie(P){P=P.slice().sort(function(a,b){return a.titre<b.titre?-1:1});var x0=P[0],c=x0.conseil,a=c.action,n=P.length;
     var lot=esc(JSON.stringify(P.map(function(x){return {cle:x.cle,a:x.conseil.action}})));
@@ -589,26 +600,26 @@
     modal(x[1],'« '+b.dataset.nom+' » : '+x[2],function(){go(x[0],{path:a.path,mode:'replace',confirm:true},'Lancé : suis-le dans « En cours »')},x[3])}
   function onClick(e){var t=e.target,b;
     if((b=t.closest('[data-pick]'))){choose(b.dataset.pick,b.dataset.path);return}
-    if((b=t.closest('[data-browse]'))){var kb=b.dataset.browse,pb=$('[data-pb="'+kb+'"]');if(!pb.hidden){pb.hidden=true;return}browse(kb,brLast(kb)||(kb==='src'||kb==='aautre'||kb==='lautre'?'/mnt/media/Downloads/Provisoire':kb==='lbase'?'/mnt/media/Emby-Media/Series':'/mnt/media/Emby-Media/Films 4k'));return}
+    if((b=t.closest('[data-browse]'))){var kb=b.dataset.browse,pb=$('[data-pb="'+kb+'"]');if(!pb.hidden){pb.hidden=true;return}browse(kb,brLast(kb)||(kb==='src'||kb==='aautre'||kb==='lautre'||kb==='hautre'?'/mnt/media/Downloads/Provisoire':kb==='lbase'||kb==='hbase'?'/mnt/media/Emby-Media/Series':'/mnt/media/Emby-Media/Films 4k'));return}
     if((b=t.closest('[data-inverser]'))){var ib=b.dataset.ib,ia=b.dataset.ia;b.disabled=true;b.innerHTML='<span class="fzspin"></span> Lancement…';
       post('/api/atelier/analyse',{base:ib,src:ia}).then(function(r){if(r.error){b.disabled=false;b.textContent='Comparer les pistes dans ce sens';return toast(r.error)}
-        $('#dv-modal').hidden=true;setTab('ate');amode('un');choose('abase',ib);choose('aautre',ia);lastShown.ate=null;toast('Comparaison des pistes lancée : le résultat s\'affichera dans l\'onglet Pistes');refresh()});return}
+        $('#dv-modal').hidden=true;if(window.MFPI)MFPI.voir(ib,ia);var nvp=document.querySelector('.nav[data-view="pi"]');if(nvp)nvp.click();toast('Comparaison des pistes lancée : suivez-la dans la page Pistes');refresh()});return}
     if((b=t.closest('[data-move]'))){deplacer(b.dataset.move);return}
     if((b=t.closest('[data-mvici]'))||(b=t.closest('[data-mvrep]'))){var ici=b.dataset.mvici,cible=b.dataset.mvrep,dos=ici||b.dataset.dir,nm=MV.src.split('/').pop();
       var go7=function(){post('/api/dv/deplacer',{src:MV.src,dossier:dos,remplacer:cible||null,confirm:true}).then(function(r){if(r.error)return toast(r.error);toast(r.added?'Déplacement lancé : suivez-le en haut de la page':'Déjà en cours');$('#dv-modal').hidden=true;refresh()})};
       if(cible)modal('Remplacer ce fichier ?','« '+cible.split('/').pop()+' » va être remplacé par « '+nm+' ». L\'ancien part dans la Corbeille de MouFlencoder (restaurable) ; la date d\'ajout est gardée, Radarr/Sonarr renomment et Emby est prévenu. Le fichier déplacé est ensuite retiré de son dossier d\'origine.',go7,'Remplacer');
       else modal('Déplacer ici ?','« '+nm+' » va être déplacé dans « '+dos.split('/').pop()+' ».',go7,'Déplacer');return}
-    if((b=t.closest('[data-amode]'))){amode(b.dataset.amode);return}
+    if((b=t.closest('[data-amode]'))){amode(lotK(b),b.dataset.amode);return}
     if((b=t.closest('[data-brpick]'))){lotChoisi(b.dataset.brpick,b.dataset.dir,+b.dataset.nb);return}
-    if(t.closest('#lot-go')){var bg=$('#lot-go');bg.disabled=true;bg.innerHTML='<span class="fzspin"></span> Lancement…';
-      post('/api/atelier/lot',{base_dir:LOT.b,autre_dir:LOT.a}).then(function(r){if(r.error){bg.disabled=false;bg.textContent='Comparer la saison';return toast(r.error)}
-        LOT.id=r.id;LOT.sel={};LOT.vu='';try{localStorage.setItem('mf-dv-lot',r.id)}catch(e){}toast(r.n+' épisodes ajoutés aux travaux : suivez-les ici');lotRecents();refresh();lotRefresh()});return}
-    if((b=t.closest('[data-lotopen]'))){LOT.id=+b.dataset.lotopen;LOT.sel={};LOT.vu='';try{localStorage.setItem('mf-dv-lot',LOT.id)}catch(e){}$('#lot-panel').innerHTML='<p class="sub"><span class="fzspin"></span> Ouverture…</p>';lotRecents();lotRefresh();return}
-    if((b=t.closest('[data-lotg]'))){LOT.sel[b.dataset.lotg]=b.checked;return}
-    if((b=t.closest('[data-lotmake]'))){var ml=b.dataset.lotmake,gl=lotGroupes(),s=LOT.etat;if(!s)return;
+    if((b=t.closest('[data-lotgo]'))){var kl=b.dataset.lotgo,Ll=LOTS[kl],bg=b;bg.disabled=true;bg.innerHTML='<span class="fzspin"></span> Lancement…';
+      post('/api/atelier/lot',{base_dir:Ll.b,autre_dir:Ll.a,kind:LK[kl].kind}).then(function(r){if(r.error){bg.disabled=false;bg.textContent=kl==='hyb'?'Analyser la saison':'Comparer la saison';return toast(r.error)}
+        Ll.id=r.id;Ll.sel={};Ll.vu='';try{localStorage.setItem(LK[kl].ls,r.id)}catch(e){}toast(r.n+' épisodes ajoutés aux travaux : suivez-les ici');lotRecents(kl);refresh();lotRefresh(kl)});return}
+    if((b=t.closest('[data-lotopen]'))){var ko=lotK(b),Lo=LOTS[ko];Lo.id=+b.dataset.lotopen;Lo.sel={};Lo.vu='';try{localStorage.setItem(LK[ko].ls,Lo.id)}catch(e){}lq(ko,'panel').innerHTML='<p class="sub"><span class="fzspin"></span> Ouverture…</p>';lotRecents(ko);lotRefresh(ko);return}
+    if((b=t.closest('[data-lotg]'))){LOTS[lotK(b)].sel[b.dataset.lotg]=b.checked;return}
+    if((b=t.closest('[data-lotmake]'))){var km=lotK(b),ml=b.dataset.lotmake,gl=lotGroupes(km),s=LOTS[km].etat;if(!s)return;
       var go6=function(){post('/api/atelier/lot/'+s.id+'/fabriquer',{mode:ml,confirm:ml==='replace',groupes:gl}).then(function(r){if(r.error)return toast(r.error);
-        toast(r.ajoutes+' épisode'+(r.ajoutes>1?'s':'')+' en fabrication'+(r.sautes.length?' · '+r.sautes.length+' ignoré'+(r.sautes.length>1?'s':''):''));LOT.vu='';refresh();lotRefresh()})};
-      if(ml==='replace')modal('Remplacer '+s.n_ok+' épisodes ?','Chaque épisode prêt va être refait avec les pistes cochées. Son image n\'est pas réencodée et elle est vérifiée identique avant le remplacement ; chaque original part dans la Corbeille (restaurable). Les épisodes refusés ne sont pas touchés.',go6,'Remplacer');else go6();return}
+        toast(r.ajoutes+' épisode'+(r.ajoutes>1?'s':'')+' en fabrication'+(r.sautes.length?' · '+r.sautes.length+' ignoré'+(r.sautes.length>1?'s':'')+' : '+r.sautes.join(' ; '):''));LOTS[km].vu='';refresh();lotRefresh(km)})};
+      if(ml==='replace')modal('Remplacer '+s.n_ok+' épisodes ?',km==='hyb'?'Chaque épisode prêt va recevoir la couche Dolby Vision de l\'autre version'+(s.groupes.length?', avec les pistes cochées':'')+'. Son image n\'est pas réencodée, le fichier fabriqué est entièrement contrôlé avant le remplacement, et chaque original part dans la Corbeille (restaurable). Les épisodes à examiner ou refusés ne sont pas touchés.':'Chaque épisode prêt va être refait avec les pistes cochées. Son image n\'est pas réencodée et elle est vérifiée identique avant le remplacement ; chaque original part dans la Corbeille (restaurable). Les épisodes refusés ne sont pas touchés.',go6,'Remplacer');else go6();return}
     if((b=t.closest('[data-brdir]'))){browse(b.dataset.brdir,b.dataset.dir);return}
     if((b=t.closest('[data-brclose]'))){$('[data-pb="'+b.dataset.brclose+'"]').hidden=true;return}
     if((b=t.closest('[data-ppgo]'))){var k=b.dataset.ppgo,v=$('[data-pp="'+k+'"]').value.trim();if(v)choose(k,v);return}
@@ -669,7 +680,7 @@
     if((b=t.closest('#dv-lgo,#dv-lgo1'))){var prio=b.id==='dv-lgo1',ps=Object.keys(libSel).filter(function(k){return libSel[k]});post('/api/dv/check',{paths:ps,front:prio}).then(function(r){toast(r.added+' contrôle'+(r.added>1?'s':'')+' ajouté'+(r.added>1?'s':'')+(prio?' en tête de file':'')+(r.skipped?' · '+r.skipped+' déjà fait'+(r.skipped>1?'s':'')+', ignoré'+(r.skipped>1?'s':''):''));libSel={};refresh();loadLib()});return}
   }
 
-  function refresh(){return api('/api/dv/state?n='+jobLim).then(function(s){var prev=ST.current&&ST.current.id;ST=s;renderRun();renderJobs();showPair();showAte();lotRefresh();var cn=document.getElementById('c-dv');if(cn){var q=nbAtt()+s.jobs.filter(function(j){return j.status==='running'}).length;cn.textContent=q||''}
+  function refresh(){return api('/api/dv/state?n='+jobLim).then(function(s){var prev=ST.current&&ST.current.id;ST=s;renderRun();renderJobs();showPair();showAte();lotRefresh('ate');lotRefresh('hyb');var cn=document.getElementById('c-dv');if(cn){var q=nbAtt()+s.jobs.filter(function(j){return j.status==='running'}).length;cn.textContent=q||''}
     if(prev&&(!s.current||s.current.id!==prev)&&tab==='ctl')loadLib()}).catch(function(){})}
   function restore(){try{tab=localStorage.getItem('mf-dv-tab')||'faire';var pk=JSON.parse(localStorage.getItem('mf-dv-pick')||'{}');if(pk.base)choose('base',pk.base);if(pk.src)choose('src',pk.src)}catch(e){}setTab(tab)}
   window.MFDV={open:function(){build();if(!open_){open_=true;if(!ROOT.dataset.restored){ROOT.dataset.restored='1';restore()}refresh();clearInterval(timer);timer=setInterval(function(){if(!document.hidden)refresh()},3000)}},

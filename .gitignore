@@ -16,5 +16,6 @@ fonts/*
 
 # Module Coréen : modèles de traduction et leur environnement Python (plusieurs centaines de Mo, voir trad/modeles/*/README.md)
 trad/venv/
+trad/venv-nllb/
 trad/modeles/*/*
 !trad/modeles/*/README.md

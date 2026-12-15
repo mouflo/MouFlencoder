@@ -152,7 +152,7 @@ def init_app(app):
     @app.get("/api/atelier/apparier")
     def atelier_apparier():
         try:
-            return jsonify(dvmod.lot_apparier(request.args.get("b", ""), request.args.get("a", "")))
+            return jsonify(dvmod.lot_apparier(request.args.get("b", ""), request.args.get("a", ""), "hybrid" if request.args.get("kind") == "hybrid" else "atelier"))
         except (ValueError, OSError) as e:
             return jsonify(error=str(e)[:200]), 400
 
@@ -163,7 +163,7 @@ def init_app(app):
         if not d.get("base_dir") or d.get("base_dir") == d.get("autre_dir"):
             return jsonify(error="choisissez deux dossiers différents"), 400
         try:
-            return jsonify(dvmod.lot_creer(d["base_dir"], d.get("autre_dir", "")))
+            return jsonify(dvmod.lot_creer(d["base_dir"], d.get("autre_dir", ""), "hybrid" if d.get("kind") == "hybrid" else "atelier"))
         except (ValueError, OSError) as e:
             return jsonify(error=str(e)[:200]), 400
 
@@ -188,7 +188,7 @@ def init_app(app):
 
     @app.get("/api/atelier/lots")
     def atelier_lots():
-        return jsonify(dvmod.lots_recents())
+        return jsonify(dvmod.lots_recents(kind="hybrid" if request.args.get("kind") == "hybrid" else "atelier"))
 
     @app.get("/api/atelier/hybride/<int:jid>")
     def atelier_hybride(jid):

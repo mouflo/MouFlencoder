@@ -53,8 +53,11 @@ Il a été écrit pour remplacer Tdarr sur un serveur domestique, avec une idée
 | 🎧 **Harmonisation des pistes** | Audio français par défaut, sous-titres forcés en tête, SRT convertis en ASS stylés. Possible **sans réencoder** (remux seul, HDR10 et Dolby Vision conservés). |
 | 🔁 **Sonarr / Radarr / Emby** | Renommage automatique (`[team-MouFlo]`), relecture des pistes par Emby, envois groupés pour ne pas saturer les services pendant les gros lots. |
 | 🎬 **Contrôle et réparation Dolby Vision** | Chaque couche DV est comparée aux vraies coupes de l'image : décalage, montage différent, couche fausse ou générée. Réparation, génération depuis le HDR10+, hybride entre deux releases, retrait de couche, avec vérification de l'image au pixel avant tout remplacement. Détails : [docs/DOLBY-VISION.md](docs/DOLBY-VISION.md). |
-| 🎛️ **Atelier de pistes** | Garde la vidéo et le DV d'un fichier, prend la meilleure VF d'un autre : pistes comparées, audio recalé au son, un seul remux. |
-| 🇰🇷 **Sous-titres coréens** | Recherche, contrôle de synchro et intégration des sous-titres coréens (police NanumGothic), avec écran de vérification. |
+| 🎛️ **Page Pistes** | Garde la vidéo et le DV d'un fichier, prend la meilleure VF d'un autre : pistes comparées, calage au son en quelques secondes (sans relire l'image), un seul remux. Aussi pour une saison entière. |
+| 🌗 **Sous-titres doux en HDR** | En HDR10 et Dolby Vision, les sous-titres ASS et PGS sont ramenés à 64 % du blanc (comme les releases QTZ), pour ne plus éblouir sur les télés lumineuses. |
+| 🆕 **Nouveaux fichiers automatiques** | Toutes les 30 min, les nouveaux épisodes et films repérés dans Emby (Sonarr, Radarr ou ajout à la main) sont contrôlés puis encodés ou harmonisés, en tête de file. Interrupteur par catégorie. |
+| 🇰🇷 **Sous-titres coréens** | Recherche, contrôle de synchro et intégration des sous-titres coréens (police NanumGothic, forcés français en haut), lots en continu pour tous les films, écran de validation un film à la fois. |
+| 🖼️ **Sous-titres en image (PGS)** | Pour les films dont le français ou l'anglais n'existe qu'en PGS : SRT cherchés en ligne et calés sur les temps des PGS, à valider avant intégration. |
 | 🏷️ **Noms qui suivent les pistes** | Après harmonisation, « VF2 » devient « VFF » si la VFQ a été retirée, et le bloc audio du nom est corrigé (VF d'abord, puis VO). |
 | 📚 **Gardien des sagas Emby** | Remet automatiquement un film dans ses collections quand un changement de nom de fichier l'en a sorti. |
 | 📱 **Application web installable** | Interface sombre/claire, pensée mobile (cartes sous 820 px), installable en PWA. Alertes Telegram : fin de file, bilan quotidien, erreurs, paliers de 100 Go. |
@@ -155,11 +158,11 @@ Les catégories sont reconnues par le chemin : `/Manga/` → animes, `/Films` ou
 
 ### Outils Dolby Vision (facultatif)
 
-Le module Dolby Vision (`dvmod.py`, onglet « Dolby Vision ») attend [`dovi_tool`](https://github.com/quietvoid/dovi_tool) et [`hdr10plus_tool`](https://github.com/quietvoid/hdr10plus_tool) dans `bin/`. Ces binaires ne sont pas fournis ici : téléchargez-les depuis leurs dépôts. Le fonctionnement complet (mesure, verdicts, pièges de mesure, réparation, génération, hybrides, profil 7) est décrit dans **[docs/DOLBY-VISION.md](docs/DOLBY-VISION.md)**.
+Le module Dolby Vision (`dvmod.py`, onglet « Dolby Vision ») attend [`dovi_tool`](https://github.com/quietvoid/dovi_tool) et [`hdr10plus_tool`](https://github.com/quietvoid/hdr10plus_tool) dans `bin/`. Ces binaires ne sont pas fournis ici : téléchargez-les depuis leurs dépôts. Le fonctionnement complet (mesure, verdicts, pièges de mesure, couches recopiées, réparation, génération, hybrides, source profil 5, saisons entières, profil 7, sous-titres en HDR) est décrit dans **[docs/DOLBY-VISION.md](docs/DOLBY-VISION.md)**.
 
 ### Module Coréen (facultatif)
 
-La vérification des sous-titres coréens peut traduire quelques répliques pour contrôle (`trad/traduire.py`, modèles CTranslate2 ko→en→fr). Les modèles et leur environnement Python ne sont pas versionnés : voir `trad/modeles/*/README.md`. Sans eux, le module fonctionne, sans l'aperçu traduit. La police coréenne `fonts/NanumGothicBold.ttf` (licence OFL) est à déposer dans `fonts/`.
+La vérification des sous-titres coréens peut traduire quelques répliques pour contrôle (`trad/traduire.py`, modèles NLLB-200 600M et 1.3B convertis pour CTranslate2). Les modèles et leur environnement Python ne sont pas versionnés : voir `trad/modeles/*/README.md`. Sans eux, le module fonctionne, sans l'aperçu traduit. La police coréenne `fonts/NanumGothicBold.ttf` (licence OFL) est à déposer dans `fonts/`.
 
 ## Essayer sans rien installer : le mode démo
 
@@ -205,6 +208,9 @@ mouflencoder/
 ├── core.py             Moteur : base SQLite, bibliothèque Emby, file, choix du qp,
 │                       encodage, garde thermique, Tempo, remplacement sûr, registre
 ├── media.py            Remux mkvmerge : ordre des pistes, SRT → ASS, marqueur, contrôles
+├── hdr_st.py           Sous-titres ASS et PGS à 64 % du blanc en HDR / Dolby Vision
+├── auto.py             Nouveaux fichiers : relecture d'Emby toutes les 30 min, mise en file
+├── integrite.py        Contrôle rapide des fichiers abîmés (zones nulles, fin illisible)
 ├── renamer.py          Sonarr / Radarr / Emby, envois groupés après les lots
 ├── estimate.py         Estimation sur extraits (3 × 40 s, 5 niveaux de qp)
 ├── notify.py           Alertes Telegram
@@ -219,11 +225,13 @@ mouflencoder/
 ├── banc_dv.py          Banc d'essai : rejoue les verdicts DV sur tout le cache avant une règle
 ├── nomfilm.py          Nom de film qui suit les pistes (langue, bloc audio)
 ├── sagas.py            Gardien des sagas (collections) Emby
-├── coreen.py · komod.py · koauto.py · kosites.py
-│                       Module Coréen : recherche, synchro, intégration, vérification
+├── coreen.py · komod.py · koauto.py · kosites.py · koafaire.py
+│                       Module Coréen : recherche, synchro, intégration, vérification, lots
+├── pgsmod.py           Sous-titres en image : SRT cherchés et calés sur les PGS
 ├── nouvelle_version.py Numéro de version (à lancer à chaque mise en service)
 ├── static/index.html   Interface complète (HTML/CSS/JS sans dépendance)
-├── static/dv.js · ko.js Interfaces des modules Dolby Vision et Coréen
+├── static/*.js         Interfaces : dv.js (Dolby Vision), pistes.js (Pistes), st.js · ko.js
+│                       (Sous-titres, Coréen), pgs.js (Sous-titres en image)
 ├── trad/               Traduction de contrôle (modèles non versionnés)
 ├── ui/mou-ui.css       Styles partagés (page de connexion)
 ├── icons/              Logo, icônes PWA, manifeste

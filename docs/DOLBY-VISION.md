@@ -1,6 +1,6 @@
 # Dolby Vision : les cas qui posaient problème et comment MouFlencoder les traite
 
-Ce document résume trois semaines de travail (fin novembre à début décembre 2026) sur une médiathèque d'environ 1 000 films et séries en Dolby Vision. Il s'adresse à quelqu'un qui connaît déjà le sujet : RPU, profils, L1/L2/L5/L6, `dovi_tool`.
+Ce document résume un mois de travail (fin novembre à mi-décembre 2026) sur une médiathèque d'environ 1 300 films et épisodes en Dolby Vision. Il s'adresse à quelqu'un qui connaît déjà le sujet : RPU, profils, L1/L2/L5/L6, `dovi_tool`.
 
 **Le point de départ.** Beaucoup de releases sont des hybrides : la vidéo d'un encodage (souvent un Blu-ray UHD en HDR10), plus la couche Dolby Vision d'une autre source (en général un WEB-DL). Si la couche est décalée de quelques images, l'image « pompe » à chaque changement de plan : la luminosité prévue pour le plan suivant arrive trop tôt, ou trop tard. On ne dispose jamais de la source d'origine. Tout doit donc être déduit du fichier lui-même.
 
@@ -102,6 +102,12 @@ Beaucoup de couches « décalées » ne l'étaient qu'en toute fin de fichier, d
   Il faut 3 images sur 4, et que le passage soit dans le dernier quart du film. 13 fichiers sont passés à OK ainsi (Avatar, Astérix, Unabomber, War Machine…), et les images restent visibles dans le rapport.
 - **Fin seule** : un décalage limité à la dernière minute (moins de 2 min, 40 plans au plus), avec des réglages L1 corrects et la même longueur, compte comme OK.
 - **Bulle** : un passage décalé de plus de 2 images qui revient ensuite au décalage de départ. Ce n'est pas un vrai changement de montage. Un VARIABLE devient alors INCERTAIN, sans réparation automatique.
+- **Décalé partout, sauf le générique** : une couche décalée du même nombre d'images sur tout le film, avec un court passage de fin à un autre décalage. Exemple : un épisode de série avec les réglages à +32 images partout, les repères de plan à +32 sauf 25 s de générique à +92 (10 plans), la luminosité à +36. Le contrôle concluait « montage différent » et bloquait une réparation simple. Il faut maintenant trois preuves :
+  - les changements de réglage d'un seul tenant (DECALE, au moins 60 % pile) ;
+  - les repères de plan au même décalage dès le début, le passage différent dans les 15 derniers % du film, moins de 2 min et moins de 3 % des plans ;
+  - la luminosité qui suit, à 12 images près.
+
+  Le verdict devient DECALE, et la réparation applique le décalage principal. Au contrôle final, ce même passage de générique est toléré : début du film à 0 image, passage différent compris dans celui écarté au contrôle (5 s de marge), pas plus de plans que lui, et au moins 60 % des plans pile ailleurs. Sans cette règle, le contrôle final refusait une réparation réussie.
 
 ---
 
@@ -113,6 +119,19 @@ Une couche qui dérive progressivement, comme si la cadence était fausse. La re
 - seconde passe autour de cette droite.
 
 Le verdict est INCOMPATIBLE avec la mention « glissement ». La réparation se fait par morceaux, d'abord en copie de test. Le seul cas observé, Dexter, venait en fait de l'extraction (voir 2.3), mais la reconnaissance reste en place.
+
+### 4.1 Un faux glissement : la couche d'un autre épisode
+
+Une saison de série WEB (16 fichiers, en couleur et en noir et blanc) : les épisodes 2 à 8 portaient tous la couche Dolby Vision de l'épisode 1, étirée (dernière RPU répétée) ou coupée à la longueur de l'épisode. Le HDR10+ des fichiers, lui, était bon. Sur un épisode, une droite trouvée par hasard dans les tranches donnait un faux « glissement », avec un recalage proposé à tort.
+
+Avant de chercher un glissement, une couche INCOMPATIBLE est maintenant comparée aux couches déjà contrôlées (`couche_ailleurs()`) :
+- au moins 90 % de repères de plan identiques sur la partie commune, et au moins 100 repères ;
+- on ignore le même SxxEyy (autre version du même épisode) ; pour les films, seuls des films d'années différentes sont comparés ; les couches générées sont écartées ;
+- chaque résultat garde une empreinte compressée des repères, car le cache des mesures est effacé après 10 jours.
+
+Le conseil devient « Couche à refaire » : générée depuis le HDR10+ (section 6) ou retirée, jamais recalée. Sur tout le banc d'essai, la règle a reconnu exactement les 14 fichiers concernés, aucun autre.
+
+**À retenir** : si plusieurs épisodes d'une même saison sont INCOMPATIBLE, penser d'abord à une couche recopiée.
 
 ---
 
@@ -157,8 +176,33 @@ L'analyse donne une réponse avant tout travail lourd :
 
 Quand les deux fichiers ont la même vidéo au pixel près, comme le QTZ et le D4RK des Transformers, refaire un hybride ne sert à rien. Il suffit de prendre les bonnes pistes : c'est le rôle de l'**Atelier de pistes**.
 - Comparaison des pistes audio des deux fichiers (variante VFF/VFQ/VO, qualité, état du son).
-- Recalage de l'audio importé : écart mesuré au son sur 3 passages.
+- Calage **au son seulement**, sans relire l'image (depuis le 08/12) : trois passages de 30 s (à 20, 50 et 80 % du film), cherchés à ±10 s dans l'autre fichier, à 100 ms près ; chaque piste est ensuite affinée à 10 ms près. Le même décalage aux trois endroits signifie le même montage. Sinon, une scène manque d'un côté et une piste ne peut pas passer d'un bloc. Des durées qui diffèrent de plus d'une minute sont refusées tout de suite (version longue, par exemple).
 - Remux final avec la vidéo et le Dolby Vision du fichier de base.
+
+### 7.1 Source en profil 5 (WEB)
+
+Un profil 5 (IPTPQc2, sans repli HDR10) ne peut pas servir tel quel : sa RPU est prévue pour une image IPT. Pour un hybride, la couche de la source est convertie en 8.1 (`dovi_tool -m 3`). Ce mode n'est appliqué qu'à la source d'un hybride, avec son propre dossier de cache. Le contrôle ou la réparation d'un fichier profil 5 lui-même gardent sa couche en profil 5 : une couche 8.1 sur une image IPT l'abîmerait.
+
+Les couleurs d'une image IPT ne se comparent pas à celles d'une base HDR10. Pour une source P5, le contrôle des couleurs est donc remplacé par le suivi de luminosité (L1 contre image de la base). S'il ne conclut pas, l'analyse émet une réserve (« à regarder sur la télé »), jamais un refus.
+
+**Juger une source avant de la télécharger** : une source WEB peut peser 50 Go. Un outil à part lit le début d'un téléchargement séquentiel partiel (1,5 à 2 Go) :
+- il extrait la couche de ce début (convertie en 8.1 si besoin) ;
+- il l'aligne sur les coupes de la base déjà mesurées ;
+- il vérifie la luminosité et cherche une couche recopiée.
+
+Validé sur trois cas : bon épisode (81 % de concordance), mauvais épisode (2 %), couche recopiée reconnue.
+
+### 7.2 Une saison entière d'un coup
+
+L'onglet Hybride accepte deux dossiers :
+- les épisodes sont associés par leur numéro SxxEyy ;
+- ceux dont la couche est déjà bonne (et le fichier inchangé depuis) sont écartés et affichés ;
+- une analyse d'hybride par épisode, avec la comparaison des pistes audio et sous-titres ;
+- les pistes se choisissent une fois pour toute la saison (cases communes), puis on fabrique des copies de test ou on remplace.
+
+Seuls les épisodes HYBRIDE_OK sont fabriqués. Ceux avec réserves ou refusés restent dans « À faire », un par un.
+
+**Piège** : l'harmonisation des pistes (remux) d'un fichier après son contrôle change sa taille, donc sa clé de cache. Un hybride sur cette base remesure alors l'image (une relecture).
 
 ---
 
@@ -195,10 +239,11 @@ Pour savoir ce qu'on a : `dovi_tool info -s` affiche `Profile: 7 (FEL)` ou `Prof
 
 ---
 
-## 10. En chiffres (début décembre 2026)
+## 10. En chiffres (mi-décembre 2026)
 
-- **732** fichiers Dolby Vision contrôlés OK, sur environ 750 déjà contrôlés.
-- Il reste quelques cas justifiés : 7 couches générées, une poignée d'incompatibles ou d'incertains, recontrôlés après chaque correction de méthode.
+- **1 263** fichiers Dolby Vision contrôlés OK, sur 1 287 contrôlés (dernier contrôle de chaque fichier présent).
+- Il reste des cas justifiés : 14 couches générées, 8 incompatibles et 2 incertains, recontrôlés après chaque correction de méthode.
+- **Couches recopiées** : 14 épisodes d'une même saison reconnus (section 4.1), aucun faux positif sur le banc d'essai.
 - **Game of Thrones (QTZ)** : 72 épisodes décalés de +71 à +73 images, tous réparés.
 - **Fausses alertes évitées** :
   - 13 fichiers grâce à la reconnaissance du générique ;
@@ -206,4 +251,19 @@ Pour savoir ce qu'on a : `dovi_tool info -s` affiche `Profile: 7 (FEL)` ou `Prof
   - 3 films grâce à `-fps_mode passthrough`.
 - **Incidents** : un seul de grande ampleur, 37 réparations à l'image cassée à cause du PPS (voir 2.2). Les originaux ont été remis, et depuis, aucune fabrication ne sort sans vérification au pixel.
 
-Le code est dans `dvmod.py` (moteur), `dvroutes.py` (API `/api/dv/*`) et `static/dv.js` (interface : À faire, En cours, Terminé, puis les outils Contrôler, Hybride et Pistes).
+---
+
+## 11. Sous-titres en HDR et Dolby Vision : 64 % du blanc
+
+Un sous-titre est écrit en valeurs de code, pas en nits. Dans une vidéo PQ (HDR10, Dolby Vision), un blanc pur (code 100 %) demande environ 10 000 nits : la télé l'affiche au maximum de ce qu'elle sait faire, alors que l'image autour est souvent à 100 ou 200 nits. Les lecteurs comme Emby n'appliquent aucun réglage de luminosité aux sous-titres. Plus la télé est lumineuse (OLED récent), plus le texte éblouit.
+
+Plusieurs releases de QTZ le signalent dans leurs notes : leurs sous-titres en HDR sont ramenés à un gris à 64 %. MouFlencoder fait de même (`hdr_st.py`) :
+- **ASS** : les couleurs des styles (selon la ligne `Format`, y compris les couleurs SSA en décimal) et les balises `\c`, `\1c` à `\4c` des répliques sont multipliées par 0,64. Un repère dans `[Script Info]` évite de le faire deux fois.
+- **PGS** : dans les segments de palette (PDS), on mesure le Y le plus utilisé parmi les couleurs claires et opaques (en lisant le RLE des images). S'il dépasse 70 %, Y, Cr et Cb sont réduits pour ramener ce niveau à 64 % ; un sous-titre déjà sombre est laissé tel quel.
+- Concerne les fichiers HDR10, HLG et Dolby Vision, à chaque harmonisation, réparation ou ajout de sous-titres (coréen compris). Les pistes déjà dans le fichier ne sont traitées qu'une fois : un fichier joint `mouflencoder_sous_titres_hdr.marker` le note. La piste réglée remplace l'originale à la même place, avec la même langue, le même nom et les mêmes drapeaux.
+
+En PQ, 64 % du code donne environ 350 nits. Si la télé ramène le blanc de référence à 203 nits, on est plutôt vers 70 nits. Sur un écran SDR (conversion par le lecteur), le texte paraît gris clair.
+
+---
+
+Le code est dans `dvmod.py` (moteur), `dvroutes.py` (API `/api/dv/*`), `static/dv.js` (interface : À faire, En cours, Terminé, puis les outils Contrôler, Hybride et Pistes) et `hdr_st.py` (sous-titres en HDR).

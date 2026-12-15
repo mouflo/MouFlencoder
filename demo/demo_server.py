@@ -190,11 +190,11 @@ class H(http.server.BaseHTTPRequestHandler):
         u = urlparse(self.path)
         if u.path in ("/", "/index.html"):
             return self._send((ROOT / "static" / "index.html").read_bytes(), "text/html; charset=utf-8")
-        for pre, ctype in (("/icons/", None), ("/ui/", "text/css")):
+        for pre, ctype in (("/icons/", None), ("/ui/", "text/css"), ("/static/", None)):
             if u.path.startswith(pre):
                 f = (ROOT / pre.strip("/") / u.path[len(pre):]).resolve()
                 if f.is_file() and ROOT in f.parents:
-                    types = {".svg": "image/svg+xml", ".png": "image/png", ".webmanifest": "application/manifest+json", ".css": "text/css"}
+                    types = {".svg": "image/svg+xml", ".png": "image/png", ".webmanifest": "application/manifest+json", ".css": "text/css", ".js": "text/javascript; charset=utf-8"}
                     return self._send(f.read_bytes(), ctype or types.get(f.suffix, "application/octet-stream"))
         self._send(json.dumps(route(u.path, parse_qs(u.query)), ensure_ascii=False).encode(), "application/json")
 

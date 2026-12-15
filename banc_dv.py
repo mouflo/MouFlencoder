@@ -28,7 +28,7 @@ for jid, verdict, base, result in c.execute("select id, verdict, base, result fr
             import subprocess
             o = subprocess.run(["ffprobe", "-v", "error", "-show_chapters", "-of", "json", base], capture_output=True, text=True, timeout=60).stdout
             s["generique"] = m.chapitres_generique(json.loads(o or "{}").get("chapters"))
-        v, ph, r2 = m.decider(Path(d), s)
+        v, ph, r2 = m.decider(Path(d), s, path=base)
     except Exception as e:  # noqa: BLE001
         v, ph, r2 = "ERREUR", str(e)[:200], {}
     lignes.append({"id": jid, "avant": verdict, "apres": v, "fichier": Path(base).name, "phrase": ph[:300],

@@ -169,6 +169,12 @@ def moviehash(film):
     return f"{h:016x}"
 
 
+LANGUES = {"ko": {"os": "ko", "subdl": "KO", "ss": "korean", "noms": ("KO", "KOREAN")},          # 05/12 : aussi le français et
+           "fr": {"os": "fr", "subdl": "FR", "ss": "french", "noms": ("FR", "FRENCH")},          # l'anglais (films aux sous-titres
+           "en": {"os": "en", "subdl": "EN", "ss": "english", "noms": ("EN", "ENGLISH")}}        # seulement en image, pgsmod.py)
+FORCE_RX = re.compile(r"(?i)forc[eé]|foreign|\bFPO\b")
+
+
 class OpenSubtitles:
     nom, max_dl = "OpenSubtitles", 3            # compte gratuit : 10 à 20 téléchargements par jour
     base = "https://api.opensubtitles.com/api/v1/"
@@ -189,10 +195,11 @@ class OpenSubtitles:
         hote = re.sub(r"^https?://", "", r.get("base_url") or "api.opensubtitles.com").strip("/")
         return r["token"], f"https://{hote}/api/v1/", (r.get("user") or {}).get("allowed_downloads")
 
-    def chercher(self, ident, film):
+    def chercher(self, ident, film, lang="ko"):
         if not ident["imdb"]:
             return []
-        p = {"imdb_id": int(ident["imdb"][2:]), "languages": "ko", "ai_translated": "exclude", "machine_translated": "exclude"}
+        L = LANGUES[lang]["os"]
+        p = {"imdb_id": int(ident["imdb"][2:]), "languages": L, "ai_translated": "exclude", "machine_translated": "exclude"}
         mh = moviehash(film)
         if mh:
             p["moviehash"] = mh
@@ -200,9 +207,10 @@ class OpenSubtitles:
         out = []
         for it in (r or {}).get("data", []):
             a = it.get("attributes") or {}
-            if a.get("language") != "ko" or not a.get("files"):
+            if a.get("language") != L or not a.get("files"):
                 continue
             out.append({"id": str(a["files"][0]["file_id"]), "release": a.get("release") or a["files"][0].get("file_name") or "",
+                        "force": bool(a.get("foreign_parts_only")),
                         "note": (2 if a.get("moviehash_match") else 0) + (1 if a.get("from_trusted") else 0), "dl": a.get("download_count") or 0,
                         "detail": "même fichier vidéo (empreinte identique)" if a.get("moviehash_match") else ""})
         return sorted(out, key=lambda c: (-c["note"], -c["dl"]))
@@ -231,8 +239,8 @@ class SubDL:
     def actif(self):
         return bool(cle("SUBDL_API_KEY"))
 
-    def _rech(self, ident):
-        p = {"api_key": cle("SUBDL_API_KEY"), "type": "movie", "languages": "KO", "subs_per_page": 30}
+    def _rech(self, ident, lang="ko"):
+        p = {"api_key": cle("SUBDL_API_KEY"), "type": "movie", "languages": LANGUES[lang]["subdl"], "subs_per_page": 30}
         if ident["imdb"]:
             p["imdb_id"] = ident["imdb"]
         elif ident["tmdb"]:
@@ -246,12 +254,13 @@ class SubDL:
                 return {"subtitles": []}
             raise
 
-    def chercher(self, ident, film):
-        r = self._rech(ident)
+    def chercher(self, ident, film, lang="ko"):
+        r = self._rech(ident, lang)
         if r.get("status") is False and "find" not in str(r.get("error", "")).lower():
             raise Erreur(str(r.get("error") or "recherche refusée"))
-        return [{"id": s["url"], "release": s.get("release_name") or s.get("name") or "", "note": 0, "dl": 0, "detail": ""}
-                for s in r.get("subtitles") or [] if str(s.get("language", "")).upper() in ("KO", "KOREAN") and s.get("url")]
+        return [{"id": s["url"], "release": s.get("release_name") or s.get("name") or "", "note": 0, "dl": 0, "detail": "",
+                 "force": bool(FORCE_RX.search(s.get("release_name") or s.get("name") or ""))}
+                for s in r.get("subtitles") or [] if str(s.get("language", "")).upper() in LANGUES[lang]["noms"] and s.get("url")]
 
     def telecharger(self, c, etat):
         return (c["release"] or "subdl") + ".zip", _http(urllib.parse.urljoin("https://dl.subdl.com", c["id"]), brut=True)
@@ -279,18 +288,20 @@ class SubSource:
         d = (self._get("movies/search", {"searchType": "imdb", "imdb": ident["imdb"]}) or {}).get("data") or []
         return d[0].get("movieId") if d else None
 
-    def chercher(self, ident, film):
+    def chercher(self, ident, film, lang="ko"):
         mid = self._film(ident)
         if not mid:
             return []
-        d = (self._get("subtitles", {"movieId": mid, "language": "korean", "limit": 100}) or {}).get("data") or []
+        L = LANGUES[lang]["ss"]
+        d = (self._get("subtitles", {"movieId": mid, "language": L, "limit": 100}) or {}).get("data") or []
         out = []
         for s in d:
-            if str(s.get("language", "")).lower() != "korean" or not s.get("subtitleId"):
+            if str(s.get("language", "")).lower() != L or not s.get("subtitleId"):
                 continue
             rel = s.get("releaseInfo")
             rel = " / ".join(rel) if isinstance(rel, list) else str(rel or "")
-            out.append({"id": str(s["subtitleId"]), "release": rel, "note": 0, "dl": s.get("downloads") or 0, "detail": ""})
+            out.append({"id": str(s["subtitleId"]), "release": rel, "note": 0, "dl": s.get("downloads") or 0, "detail": "",
+                        "force": bool(s.get("foreignParts") or FORCE_RX.search(rel + " " + str(s.get("commentary") or "")))})
         return sorted(out, key=lambda c: -c["dl"])
 
     def telecharger(self, c, etat):
@@ -302,6 +313,48 @@ class SubSource:
 
 
 SITES = [OpenSubtitles(), SubDL(), SubSource()]
+
+
+def _cle(txt):
+    """Texte d'un sous-titre sans les horodatages ni les espaces : deux fichiers au même texte = même sous-titre."""
+    return re.sub(r"\s+", "", re.sub(r"\d{2}:\d{2}:\d{2}[,.]\d{3}", "", txt))[:20000]
+
+
+def _empreinte(cle_txt):
+    import hashlib
+    return hashlib.sha1(cle_txt.encode("utf-8", "replace")).hexdigest()
+
+
+def _dossier(film):
+    return os.path.dirname(film or "") + "/"      # un remux renomme le fichier (« -MouFlo »), pas le dossier
+
+
+def noter_refus(film, fichier):
+    """09/12 : sous-titre retiré par l'utilisateur : son texte est mémorisé pour ce film, une recherche suivante ne le
+    reprend pas, même publié sur un autre site sous un autre numéro."""
+    import coreen
+    if not film or not fichier or not os.path.isfile(fichier):
+        return
+    try:
+        k = _cle(coreen.texte_srt(fichier))
+    except Exception:  # noqa: BLE001
+        return
+    if k:
+        core.sql("CREATE TABLE IF NOT EXISTS ko_refus(dossier TEXT, empreinte TEXT, ts REAL, PRIMARY KEY(dossier, empreinte))")
+        core.sql("INSERT OR REPLACE INTO ko_refus(dossier,empreinte,ts) VALUES(?,?,?)", (_dossier(film), _empreinte(k), time.time()))
+
+
+def _refus(film):
+    try:
+        return {r["empreinte"] for r in core.sql("SELECT empreinte FROM ko_refus WHERE dossier=?", (_dossier(film),))}
+    except Exception:  # noqa: BLE001     (table pas encore créée)
+        return set()
+
+
+def epuise(s):
+    """09/12 : quota de téléchargements du jour atteint pour ce site (noté au refus ; remis à zéro à minuit UTC)."""
+    t = core.get("ko_quota_" + s.nom)
+    return bool(t) and time.gmtime(t)[:3] == time.gmtime()[:3]
 
 
 # ------------------------------------------------------------------ sites sans API : liens directs
@@ -369,7 +422,11 @@ def _recherche(rid, film, auto=False):
     journal = {}
     maj = lambda: core.sql("UPDATE ko_rech SET journal=? WHERE id=?", (json.dumps(journal, ensure_ascii=False), rid))
     ident = identite(film)
-    deja = {r["source"] for r in core.sql("SELECT source FROM ko WHERE film=? AND source IS NOT NULL AND statut!='oublie'", (film,))}
+    # 09/12 : tout fichier déjà reçu pour ce film, retiré compris, n'est plus retéléchargé (avant : un retiré pouvait revenir)
+    dos = _dossier(film)
+    deja = {r["source"] for r in core.sql("SELECT source FROM ko WHERE substr(film,1,?)=? AND source IS NOT NULL", (len(dos), dos))}
+    refus = _refus(film)
+    attente = []        # 09/12 : sites dont des fichiers restent à essayer, quota du jour atteint
     textes = set()
     trouves = []
     for s in sorted(SITES, key=lambda x: ORDRE_SITES.index(x.nom)):
@@ -388,6 +445,10 @@ def _recherche(rid, film, auto=False):
     ordre = {".smi": 0, ".ass": 1, ".ssa": 1}
     total = 0
     for s, cands, j in trouves:
+        if cands and epuise(s):      # 09/12 : quota du jour déjà atteint, inutile de se faire refuser
+            j["erreur"] = "quota du jour atteint : reprise demain"
+            attente.append(s.nom)
+            continue
         lot = 1 if isinstance(s, OpenSubtitles) else len(cands)
         etat = {}
         while cands:
@@ -399,7 +460,10 @@ def _recherche(rid, film, auto=False):
                 except Erreur as e:
                     j["erreur"] = str(e)[:160]
                     if "406" in str(e) or "limit" in str(e).lower():
+                        attente.append(s.nom)
                         cands = []      # quota du jour atteint
+                        if "406" in str(e) or "download_limit" in str(e).lower():   # pas une limite à la minute
+                            core.put("ko_quota_" + s.nom, time.time())
                     continue
                 for n, contenu in fichiers_de(nom, b):
                     d = Path(tempfile.mkdtemp(dir=_DOSSIER["d"], prefix="w"))
@@ -409,9 +473,9 @@ def _recherche(rid, film, auto=False):
                         txt = coreen.texte_srt(f)
                     except Exception:  # noqa: BLE001
                         txt = ""
-                    cle_txt = re.sub(r"\s+", "", re.sub(r"\d{2}:\d{2}:\d{2}[,.]\d{3}", "", txt))[:20000]
-                    if not coreen.est_coreen(txt) or cle_txt in textes:
-                        j["ecartes"] = j.get("ecartes", 0) + 1       # pas coréen, ou même texte qu'un autre candidat
+                    cle_txt = _cle(txt)
+                    if not coreen.est_coreen(txt) or cle_txt in textes or _empreinte(cle_txt) in refus:
+                        j["ecartes"] = j.get("ecartes", 0) + 1       # pas coréen, même texte qu'un autre candidat, ou déjà refusé
                         shutil.rmtree(d, ignore_errors=True)
                         continue
                     textes.add(cle_txt)
@@ -436,8 +500,13 @@ def _recherche(rid, film, auto=False):
                 core.sql("UPDATE ko_rech SET etat=?, journal=?, fini=? WHERE id=?", ("fini", json.dumps(journal, ensure_ascii=False), time.time(), rid))
                 return
             maj()
+    if attente:     # 09/12 : des fichiers restent à essayer : la recherche reprendra après minuit UTC (koafaire.tour)
+        journal["quota"] = sorted(set(attente))
     core.sql("UPDATE ko_rech SET etat=?, journal=?, fini=? WHERE id=?",
-             ("fini" if total else "rien", json.dumps(journal, ensure_ascii=False), time.time(), rid))
+             ("quota" if attente else "fini" if total else "rien", json.dumps(journal, ensure_ascii=False), time.time(), rid))
+
+
+ACTIVES = set()   # recherches qui tournent dans ce processus
 
 
 def lancer(film, auto=False):
@@ -448,13 +517,20 @@ def lancer(film, auto=False):
         raise Erreur("une recherche est déjà en cours pour ce film")
     core.sql("INSERT INTO ko_rech(ts,film,etat,journal) VALUES(?,?,?,?)", (time.time(), film, "en_cours", "{}"))
     rid = core.sql("SELECT MAX(id) m FROM ko_rech", one=True)["m"]
+    try:        # 09/12 : relance demandée par « Pas bon » : c'est fait (à la main ou par le tour)
+        core.sql("DELETE FROM ko_afaire WHERE etat='relance' AND substr(path,1,?)=?", (len(_dossier(film)), _dossier(film)))
+    except Exception:  # noqa: BLE001
+        pass
 
     def tache():
+        ACTIVES.add(rid)
         try:
             _recherche(rid, film, auto)
         except Exception as e:  # noqa: BLE001
             core.sql("UPDATE ko_rech SET etat='erreur', journal=?, fini=? WHERE id=?",
                      (json.dumps({"erreur": str(e)[:200]}, ensure_ascii=False), time.time(), rid))
+        finally:
+            ACTIVES.discard(rid)
     threading.Thread(target=tache, daemon=True).start()
     return rid
 

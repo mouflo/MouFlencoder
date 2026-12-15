@@ -457,10 +457,10 @@ def _morceaux(ref, cib, v):
     return out
 
 
-def mesurer_synchro(ref_txt, ko_txt):
+def mesurer_synchro(ref_txt, ko_txt, ref_debuts=None):
     """Meilleure correction (vitesse, décalage) du coréen pour coller à la référence, et sa fiabilité :
     pile = part des répliques à 0,3 s ou moins d'un début de référence après correction ; ecart = étendue des décalages médians sur 10 tranches."""
-    ref, cib = debuts(ref_txt), debuts(ko_txt)
+    ref, cib = (sorted(ref_debuts) if ref_debuts is not None else debuts(ref_txt)), debuts(ko_txt)
     if len(ref) < 50 or len(cib) < 50:
         return {"verdict": "DOUTEUX", "phrase": f"trop peu de répliques pour mesurer ({len(ref)} / {len(cib)})"}
     res = []
@@ -511,6 +511,182 @@ def recaler(txt, v, d, morceaux=None):
     return "\n".join(out) + "\n"
 
 
+import math
+
+V4_FORMAT = ["name", "fontname", "fontsize", "primarycolour", "secondarycolour", "outlinecolour", "backcolour", "bold", "italic",
+             "underline", "strikeout", "scalex", "scaley", "spacing", "angle", "borderstyle", "outline", "shadow", "alignment",
+             "marginl", "marginr", "marginv", "encoding"]
+_AN = re.compile(r"\\an([1-9])")
+_POS = re.compile(r"\\(?:pos|move)\(\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)")
+_FS = re.compile(r"\\fs([\d.]+)")
+
+
+def _cs(t):
+    """Temps ASS h:mm:ss.cc en centièmes."""
+    try:
+        h, m, s = t.strip().split(":")
+        return round((int(h) * 3600 + int(m) * 60 + float(s)) * 100)
+    except ValueError:
+        return None
+
+
+def _champs(l, fmt):
+    return dict(zip(fmt, l.split(":", 1)[1].lstrip().split(",", len(fmt) - 1)))
+
+
+def _evenements_ass(txt):
+    """[(début, fin, texte)] des lignes Dialogue d'un ASS, balises retirées (retours à la ligne gardés)."""
+    sec, fmt, out = "", None, []
+    for l in txt.splitlines():
+        s = l.strip()
+        if s.startswith("["):
+            sec = s.lower()
+            continue
+        if sec != "[events]":
+            continue
+        if s.startswith("Format:"):
+            fmt = [x.strip().lower() for x in s[7:].split(",")]
+        elif s.startswith("Dialogue:") and fmt:
+            d = _champs(s, fmt)
+            t = re.sub(r"\{[^}]*\}", "", d.get("text", "")).strip()
+            if t.replace("\\N", "").replace("\\n", "").strip():
+                out.append((d.get("start", "").strip(), d.get("end", "").strip(), t))
+    return out
+
+
+def _bas_du_haut(d, styles, ry, rx=384):
+    """Ligne coréenne placée dans la moitié haute de l'écran : ordonnée de son bord bas (sinon None)."""
+    st = styles.get(d.get("style", "").strip().lstrip("*"), styles.get("Default", {}))
+    texte = d.get("text", "")
+    m = _AN.search(texte)
+    an = int(m.group(1)) if m else int(st.get("alignment", 2) or 2)
+    m = _FS.search(texte)
+    fs = float(m.group(1)) if m else float(st.get("fontsize", 18) or 18)
+    larg = max(1.0, rx - float(st.get("marginl", 20) or 20) - float(st.get("marginr", 20) or 20))
+    nl = sum(max(1, math.ceil(sum(fs if ord(c) > 0x1100 else fs * 0.55 for c in seg) / larg))   # retour à la ligne automatique
+             for seg in re.sub(r"\{[^}]*\}", "", texte).split("\\N"))
+    h = nl * fs * 1.25
+    p = _POS.search(texte)
+    if p:
+        y = float(p.group(2))
+        haut, bas = {7: (y, y + h), 8: (y, y + h), 9: (y, y + h), 4: (y - h / 2, y + h / 2), 5: (y - h / 2, y + h / 2),
+                     6: (y - h / 2, y + h / 2)}.get(an, (y - h, y))
+        return bas if haut < ry / 2 else None
+    if an in (7, 8, 9):
+        try:
+            mv = int(d.get("marginv", "0") or 0) or int(st.get("marginv", 0) or 0)
+        except ValueError:
+            mv = int(st.get("marginv", 0) or 0)
+        return mv + h
+    return None
+
+
+def sans_doublons(srt):
+    """Retire les répliques en double exact (mêmes horaires, même texte) : ffmpeg n'en garde qu'une en ASS, et le contrôle
+    « répliques SRT / lignes ASS » refusait le remux (Y a-t-il un flic pour sauver la reine : 18 doubles). Renvoie (srt, retirées)."""
+    vus, out, n = set(), [], 0
+    for b in re.split(r"\n\s*\n", srt.strip()):
+        l = b.strip().split("\n")
+        i = next((k for k, x in enumerate(l) if "-->" in x), None)
+        if i is None:
+            out.append(b)
+            continue
+        cle = (l[i].strip(), "\n".join(x.strip() for x in l[i + 1:]).strip())
+        if cle in vus:
+            n += 1
+            continue
+        vus.add(cle)
+        out.append(b.strip())
+    return "\n\n".join(out) + "\n", n
+
+
+def couper_fin(ass_txt, duree):
+    """Répliques d'un ASS qui dépassent la fin du film (crédit du traducteur de 40 s posé sur la dernière image) : la fin est
+    ramenée à la fin du film, celles qui commencent après sont retirées ; sinon mkvmerge allonge le fichier et le contrôle de
+    durée refuse le remux. Renvoie (texte, raccourcies, retirées)."""
+    lim = int(duree * 100) - 5      # centièmes, un peu avant la dernière image
+    t = lambda x: (lambda h, m, r: (int(h) * 3600 + int(m) * 60) * 100 + round(float(r) * 100))(*x.split(":"))
+    s = lambda c: f"{c // 360000}:{c // 6000 % 60:02d}:{c // 100 % 60:02d}.{c % 100:02d}"
+    out, n_c, n_r = [], 0, 0
+    for l in ass_txt.split("\n"):
+        if l.startswith("Dialogue:"):
+            p = l.split(",", 9)
+            try:
+                d, f = t(p[1]), t(p[2])
+            except (ValueError, IndexError):
+                out.append(l)
+                continue
+            if d >= lim - 50:       # commence dans la dernière demi-seconde ou après : rien à voir
+                n_r += 1
+                continue
+            if f > lim:
+                p[2] = s(lim)
+                l = ",".join(p)
+                n_c += 1
+        out.append(l)
+    return "\n".join(out), n_c, n_r
+
+
+def ajouter_force_fr(ko_txt, force_txt, style):
+    """Ajoute à une piste coréenne ASS les forcés français, en haut de l'écran, au style maison (règle du 07/12 : un spectateur regarde
+    en coréen, les passages non doublés de la VF restent traduits pour l'utilisateur). Si une ligne coréenne occupe déjà le haut
+    au même moment, le forcé passe juste en dessous. Renvoie (texte, lignes ajoutées)."""
+    ev = _evenements_ass(force_txt)
+    if not ev or "Style: ForceFR," in ko_txt:
+        return ko_txt, 0
+    lignes = ko_txt.splitlines()
+    ry = next((l.split(":", 1)[1].strip() for l in lignes if l.startswith("PlayResY:")), "288")
+    ry = int(ry) if ry.isdigit() and int(ry) > 0 else 288
+    rx = next((l.split(":", 1)[1].strip() for l in lignes if l.startswith("PlayResX:")), "")
+    rx = int(rx) if rx.isdigit() and int(rx) > 0 else round(ry * 4 / 3)
+    k = ry / 288
+    st = dict(zip(V4_FORMAT, style.split(":", 1)[1].strip().split(",")))
+    st.update(name="ForceFR", alignment="8")
+    for c in ("fontsize", "outline", "shadow"):
+        st[c] = f"{float(st[c]) * k:g}"
+    for c in ("marginl", "marginr", "marginv"):
+        st[c] = str(round(int(st[c]) * k))
+    sec, out, fmt_st, fmt_ev, mis = "", [], None, None, False
+    styles, hauts = {}, []
+    for l in lignes:
+        s = l.strip()
+        if s.startswith("["):
+            if sec in ("[v4+ styles]", "[v4 styles]") and fmt_st and not mis:
+                if sec == "[v4 styles]":
+                    st["alignment"] = "6"   # SSA : 6 = en haut au centre
+                out.append("Style: " + ",".join(st.get(f, "0") for f in fmt_st))
+                mis = True
+            sec = s.lower()
+        elif s.startswith("Format:") and sec in ("[v4+ styles]", "[v4 styles]"):
+            fmt_st = [x.strip().lower() for x in s[7:].split(",")]
+        elif s.startswith("Style:") and fmt_st:
+            d = _champs(s, fmt_st)
+            if sec == "[v4 styles]":   # SSA : 5, 6, 7 = en haut
+                d["alignment"] = {5: 7, 6: 8, 7: 9}.get(int(d.get("alignment", 2) or 2), 2)
+            styles[d.get("name", "").strip()] = d
+        elif s.startswith("Format:") and sec == "[events]":
+            fmt_ev = [x.strip().lower() for x in s[7:].split(",")]
+        elif s.startswith("Dialogue:") and fmt_ev:
+            d = _champs(s, fmt_ev)
+            b = _bas_du_haut(d, styles, ry, rx)
+            a, z = _cs(d.get("start", "")), _cs(d.get("end", ""))
+            if b is not None and a is not None and z is not None:
+                hauts.append((a, z, b))
+        out.append(l)
+    if not mis or not fmt_ev:
+        return ko_txt, 0
+    base = int(st["marginv"])
+    for a, b, t in ev:
+        a_cs, b_cs = _cs(a), _cs(b)
+        bas = max((h for x, y, h in hauts if a_cs is not None and b_cs is not None and x < b_cs and a_cs < y), default=None)
+        mv = "0" if bas is None or bas + 2 * k < base else str(min(round(bas + 2 * k), ry // 2))   # sous la ligne coréenne du haut
+        v = {"layer": "0", "start": a, "end": b, "style": "ForceFR", "name": "", "marginl": "0", "marginr": "0",
+             "marginv": mv, "effect": "", "text": t}
+        out.append("Dialogue: " + ",".join(v.get(f, "") for f in fmt_ev))
+    return "\n".join(out) + "\n", len(ev)
+
+
+
 def pistes_coreennes(mkv):
     """Pistes de sous-titres coréennes d'un MKV : [(codec, nombre d'entrées)]."""
     r = subprocess.run(["mkvmerge", "-J", str(mkv)], capture_output=True, text=True, env=dict(os.environ, LC_ALL="C.UTF-8"))
@@ -522,6 +698,20 @@ def pistes_coreennes(mkv):
             if t["type"] == "subtitles" and (t["properties"].get("language") in LANGS or (t["properties"].get("language_ietf") or "").startswith("ko"))]
 
 
+def marge_forces(mkv):
+    """09/12 : répliques que la fusion « Coréen + forcés FR » a pu ajouter : lignes de la piste française forcée ou par
+    défaut (c'est d'elles que media.py tire les forcés). Remplace une marge fixe de 400, trop juste pour La bataille de
+    Gaulle - J'écris ton nom (446 forcés : intégré mais déclaré en erreur). 400 reste le minimum."""
+    r = subprocess.run(["mkvmerge", "-J", str(mkv)], capture_output=True, text=True, env=dict(os.environ, LC_ALL="C.UTF-8"))
+    try:
+        tr = json.loads(r.stdout)["tracks"]
+    except (ValueError, KeyError):
+        return 400
+    return max([400] + [int(t["properties"].get("tag_number_of_frames") or 0) for t in tr if t["type"] == "subtitles"
+                        and t["properties"].get("language") in ("fre", "fra", "fr")
+                        and (t["properties"].get("forced_track") or t["properties"].get("default_track"))])
+
+
 def ranger_apres_remplacement(orig, livre):
     """Après le remplacement d'un film : si le sous-titre coréen externe est bien dans le fichier livré (piste au même nombre de répliques), on le supprime.
     Renvoie une phrase pour le journal, ou ""."""
@@ -530,13 +720,14 @@ def ranger_apres_remplacement(orig, livre):
         return ""
     n = repliques(s)
     # depuis le 29/11 seule l'ASS est intégrée ; une piste SRT (passages d'avant) compte aussi
-    ok = [x for x in pistes_coreennes(livre) if x[0].startswith(("SubRip", "SubStation")) and abs(x[1] - n) <= max(2, n * 0.02)]
+    ok = [x for x in pistes_coreennes(livre) if x[0].startswith(("SubRip", "SubStation")) and -max(2, n * 0.02) <= x[1] - n <= max(2, n * 0.02) + marge_forces(livre)]   # + forcés FR (07/12, 09/12)
     if not ok:
         return f"sous-titres coréens externes gardés : pas retrouvés dans le fichier livré ({s.name})"
     os.unlink(s)
     for r in _racines(orig):   # remplacement demandé par le module « Coréen » : fait, le drapeau part aussi
         Path(orig).with_name(r + DRAPEAU).unlink(missing_ok=True)
         Path(orig).with_name(r + FORCE).unlink(missing_ok=True)
+        Path(orig).with_name(r + TEL_QUEL).unlink(missing_ok=True)
     return f"sous-titres coréens intégrés ({ok[0][0].split('/')[0]}, {n} répliques), fichier externe supprimé : {s.name}"
 # ---------- module « Coréen » de la page (02/12) : un sous-titre déposé est analysé avant toute intégration ----------
 EN, FR = {"eng", "en"}, {"fre", "fra", "fr"}
@@ -560,6 +751,14 @@ def drapeau(video):
     """Chemin du drapeau « remplacer les pistes coréennes » d'un film (le nom sans « -MouFlo »)."""
     v = Path(video)
     return v.with_name(re.sub(r"-MouFlo(?=\]?$)", "", v.stem) + DRAPEAU)
+TEL_QUEL = ".kor-tel-quel"   # 07/12 : piste déjà intégrée et réglée à l'œil, ressortie du film pour y ajouter les forcés FR : pas de nouvelle mesure de synchro
+
+
+def tel_quel_demande(video):
+    v = Path(video)
+    return any(v.with_name(r + TEL_QUEL).exists() for r in _racines(video))
+
+
 def remplacement_demande(video):
     v = Path(video)
     return any(v.with_name(r + DRAPEAU).exists() for r in _racines(video))
@@ -584,6 +783,9 @@ def exemples(ko_txt, trad, pistes, n=8):
         for nom, cs in pistes.items():
             e[nom] = _ligne_a(cs, a, b)
         out.append(e)
+    t2 = traduire([e["ko"] for e in out], TRAD_EX) if out else None   # exemples lus par l'utilisateur : le modèle plus juste
+    for e, t in zip(out, t2 or []):
+        e["trad"] = t["fr"]
     return out
 def analyser(ko_path, film, travail):
     """Rapport (lecture seule) d'un sous-titre coréen pour un film, sans rien modifier. Verdict « OK » / « RECALE » (intégrable,
@@ -605,9 +807,15 @@ def analyser(ko_path, film, travail):
     subs = [t for t in tracks if t["type"] == "subtitles"]
     refs = references(tracks)
     anciens = [t for t in subs if t["properties"].get("language") in LANGS]
-    if not refs:
-        out.update(verdict="SANS_REFERENCE", phrase="le film n'a aucune piste de sous-titres texte (anglais ou français) pour vérifier la synchro : rien n'est intégré")
-        return out
+    if not refs:   # 05/12 : sous-titres du film seulement en image (PGS) → leurs temps servent de référence (sans OCR)
+        pg = references_pgs(tracks)
+        deb = (temps_pgs(film).get(pg[0]["id"]) or []) if pg else []
+        if len(deb) < 50:
+            # 08/12 : « doute » = l'utilisateur peut vérifier lui-même dans Emby puis intégrer (Bagarre 2026, aucun sous-titre)
+            out["doute"] = True
+            out.update(verdict="SANS_REFERENCE", phrase="le film n'a aucune piste de sous-titres (ni texte, ni image) pour vérifier la synchro : rien n'est intégré")
+            return out
+        return analyser_pgs(out, txt, n, subs, pg[0], deb, anciens)
     ref = refs[0]
     lang = lambda t: t["properties"].get("language")
     nom = lambda t: (t["properties"].get("track_name") or lang(t) or "?") + f" ({lang(t)})"
@@ -616,11 +824,11 @@ def analyser(ko_path, film, travail):
     fr = next((t for t in refs if lang(t) in FR and not re.search(r"(?i)canad|qu[ée]b|\bCA\b", t["properties"].get("track_name") or "")),
               next((t for t in refs if lang(t) in FR), None))
     en = next((t for t in refs if lang(t) in EN), None)
-    lire = {ref["id"]: ref}
+    a_lire = {ref["id"]: ref}
     for t in [fr, en] + [t for t in anciens if t["codec"].startswith(("SubRip", "SubStation"))]:
         if t:
-            lire[t["id"]] = t
-    lu = pistes_texte(film, [(t["id"], subs.index(t)) for t in lire.values()])   # une seule lecture du film, gardée pour les suivants
+            a_lire[t["id"]] = t
+    lu = pistes_texte(film, [(t["id"], subs.index(t)) for t in a_lire.values()])   # une seule lecture du film, gardée pour les suivants
     if ref["id"] not in lu:
         raise RuntimeError("lecture des sous-titres du film impossible")
     ref_txt = lu[ref["id"]]
@@ -702,13 +910,37 @@ def cues(txt):
         if len(m) >= 2:
             out.append((_sec(m[0]), _sec(m[1]), " ".join(re.sub(r"<[^>]+>|\{[^}]*\}", "", x) for x in l[i + 1:]).replace("\\N", " ").strip()))
     return out
-def traduire(lignes):
-    """[{en, fr}] (traduction approximative hors ligne), ou None si le traducteur n'est pas installé ou échoue."""
+TRAD_EX = "nllb13"   # NLLB 1.3B : exemples à l'écran (essai Toy Story 5 du 07/12 : nettement plus juste que le 600M, 3.3B sans gain)
+
+
+def traduire(lignes, modele=None):
+    """[{en, fr}] (traduction approximative hors ligne), ou None si le traducteur n'est pas installé ou échoue.
+    modele : sous-dossier de trad/modeles (par défaut le 600M, rapide, pour tout le texte)."""
     if not (TRAD[0].exists() and TRAD[1].exists()):
         return None
-    r = subprocess.run([str(TRAD[0]), str(TRAD[1])], input=json.dumps(lignes), capture_output=True, text=True, timeout=1800)
+    if modele and not (TRAD[1].parent / "modeles" / modele / "model" / "model.bin").exists():
+        return None
+    # 09/12 : un remux gelé par la pause (core.lancer_garde, SIGSTOP) gèle aussi la traduction ; avec un délai en temps réel,
+    # la levée de la pause la déclarait trop longue (Back in Action, Balle perdue 3). Seul le temps où elle tourne compte :
+    # chaque tour d'attente ajoute au plus 5 s, un trou plus long est un gel.
+    import threading
+    cmd = [str(TRAD[0]), str(TRAD[1])] + ([modele] if modele else [])
+    p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    sortie = {}
+    th = threading.Thread(target=lambda: sortie.update(o=p.communicate(json.dumps(lignes))[0]), daemon=True)
+    th.start()
+    actif, avant = 0.0, time.monotonic()
+    while th.is_alive():
+        th.join(1)
+        maintenant = time.monotonic()
+        actif += min(maintenant - avant, 5.0)
+        avant = maintenant
+        if actif > 1800:
+            p.kill()
+            th.join(10)
+            raise subprocess.TimeoutExpired(cmd, 1800)
     try:
-        t = json.loads(r.stdout)
+        t = json.loads(sortie.get("o") or "")
         return t if len(t) == len(lignes) else None
     except ValueError:
         return None
@@ -756,6 +988,103 @@ def controle_contenu(ref_txt, ref_lang, ko_txt, trad=None):
                    if ok else f"le texte coréen ne correspond pas aux répliques du film au même moment : {score * 100:.0f} % de ressemblance, "
                               f"pas plus que le hasard ({bruit * 100:.0f} %) ; tranches du film : " + ", ".join(f"{t * 100:.0f} %" for t in tranches if t is not None))
     return m
+# ---------- référence en image (PGS), 05/12 : temps des sous-titres du film, jamais d'OCR ----------
+# Naked Gun (1988) : 4 pistes PGS, aucune en texte. Les instants d'apparition des images de sous-titres sont exacts ; ils servent à caler
+# le coréen (et les SRT téléchargés par pgsmod.py). Le texte ne peut pas être comparé : l'utilisateur confirme sur les exemples (image
+# du film avec le sous-titre en image incrusté, coréen et sa traduction).
+TONEMAP = "zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p"
+
+
+def references_pgs(tracks):
+    """Pistes PGS du film utilisables comme référence de temps : anglais complet d'abord, puis français ; jamais un forcé."""
+    lang = lambda t: t["properties"].get("language", "und")
+    nom = lambda t: t["properties"].get("track_name") or ""
+    force = lambda t: bool(t["properties"].get("forced_track")) or bool(re.search(r"forc", nom(t), re.I))
+    refs = [t for t in tracks if t["type"] == "subtitles" and t["codec"].startswith("HDMV PGS") and not force(t) and lang(t) not in LANGS]
+    refs.sort(key=lambda t: (lang(t) not in EN, bool(SDH_RX.search(nom(t))), lang(t) not in FR, -int(t["properties"].get("tag_number_of_frames") or 0)))
+    return refs
+
+
+def temps_pgs(film):
+    """{id mkvmerge: [instants d'apparition]} de toutes les pistes PGS : une lecture du film (ffprobe, en arrière-plan), gardée dans le
+    même cache que les pistes texte (clé : chemin, taille, date). Les paquets d'effacement, minuscules, sont écartés."""
+    d = _dossier_cache(film)
+    f = d / "pgs.json"
+    if f.exists():
+        try:
+            return {int(k): v for k, v in json.loads(f.read_text()).items()}
+        except ValueError:
+            pass
+    info = json.loads(subprocess.run(["mkvmerge", "-J", str(film)], capture_output=True, text=True, env=dict(os.environ, LC_ALL="C.UTF-8")).stdout)
+    ids = [t["id"] for t in info.get("tracks", []) if t["type"] == "subtitles" and t["codec"].startswith("HDMV PGS")]
+    if not ids:
+        return {}
+    o = subprocess.run(["nice", "-n", "19", "ionice", "-c3", "ffprobe", "-v", "error", "-select_streams", "s", "-show_entries",
+                        "packet=stream_index,pts_time,size", "-of", "csv=p=0", str(film)], capture_output=True, text=True, timeout=3600).stdout
+    out = {i: [] for i in ids}
+    for l in o.splitlines():
+        p = l.split(",")
+        try:
+            i, t, s = int(p[0]), float(p[1]), int(p[2])
+        except (ValueError, IndexError):
+            continue
+        if i in out and s > 200:
+            out[i].append(round(t, 3))
+    for i in out:
+        out[i].sort()
+    d.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps(out))
+    return out
+
+
+def image_pgs(film, t, k, dest, hdr):
+    """Image du film à l'instant t, avec le sous-titre en image (rang k parmi les sous-titres) incrusté, en 640 px."""
+    a = max(0.0, t - 1.5)
+    fc = f"[0:v]{TONEMAP if hdr else 'format=yuv420p'}[v];[0:s:{k}][v]scale2ref[s][v2];[v2][s]overlay=format=auto,scale=640:-2"
+    rc = subprocess.run(["nice", "-n", "19", "ffmpeg", "-v", "error", "-nostdin", "-y", "-ss", f"{a:.2f}", "-i", str(film), "-ss", f"{t - a:.2f}",
+                         "-frames:v", "1", "-filter_complex", fc, "-q:v", "4", str(dest)], capture_output=True, timeout=300)
+    return rc.returncode == 0 and Path(dest).exists() and Path(dest).stat().st_size > 0
+
+
+def analyser_pgs(out, txt, n, subs, ref, deb, anciens):
+    """Analyse d'un coréen contre les temps d'une piste PGS : synchro mesurée et recalée, couverture ; toujours « à confirmer »
+    (le texte ne se compare pas), avec des exemples dont l'image montre le sous-titre en image du film au même moment."""
+    lang = ref["properties"].get("language")
+    nom = (ref["properties"].get("track_name") or lang or "?") + f" ({lang})"
+    out["reference"] = nom + " — en image (PGS) : seuls ses temps servent"
+    out["pgs"] = {"id": ref["id"], "k": subs.index(ref)}
+    m = mesurer_synchro(None, txt, deb)
+    out["synchro"] = m
+    ko_c = recaler(txt, m["v"], m["d"], m.get("morceaux")) if m.get("v") and m["verdict"] != "OK" else txt
+    trad = traduire([x for _, _, x in cues(ko_c)])
+    dk, fk = min(debuts(ko_c) or [0]), _fin(ko_c)
+    couv = (min(fk, deb[-1]) - max(dk, deb[0])) / max(1.0, deb[-1] - deb[0])
+    out["couverture"] = round(couv, 3)
+    regulier = m.get("v") and m.get("ecart", 9) <= 0.3
+    if regulier and couv < 0.85:
+        out.update(verdict="INCOMPLET", phrase=f"le coréen ne couvre que {couv * 100:.0f} % du film : rien n'est intégré")
+    elif regulier:
+        out.update(verdict="DOUTEUX", phrase=f"calé sur les temps des sous-titres en image du film ({nom}) : vitesse {m.get('vitesse')}, "
+                                             f"décalage {m.get('d', 0):+.2f} s, régulier sur tout le film ({m.get('pile', 0) * 100:.0f} % des répliques pile). "
+                                             "Le texte ne peut pas être comparé automatiquement : regarde les exemples, puis confirme.")
+    else:
+        out.update(verdict="DOUTEUX", phrase=m["phrase"] + " — référence en image (PGS)")
+    ex = exemples(ko_c, trad, {})
+    for e in ex:
+        i = bisect.bisect_left(deb, e["t"] - 1.5)
+        proche = [x for x in deb[i:i + 6] if abs(x - e["t"]) <= 1.5]
+        if proche:
+            e["t_img"] = min(proche, key=lambda x: abs(x - e["t"]))
+            e["pgs_k"] = out["pgs"]["k"]
+    out["exemples"] = ex
+    out["doute"] = True
+    out["anciennes"] = [{"id": t["id"], "codec": t["codec"].split("/")[0], "nom": t["properties"].get("track_name") or "",
+                         "repliques": int(t["properties"].get("tag_number_of_frames") or 0), "verdict": "NON_MESURE",
+                         "phrase": "piste coréenne déjà dans le film (non mesurée : référence en image)"} for t in anciens]
+    out["avis"] = "refus"
+    return out
+
+
 def drapeau_force(video):
     """Chemin du drapeau « doute levé par l'utilisateur » d'un film (le nom sans « -MouFlo »)."""
     v = Path(video)

@@ -216,6 +216,62 @@ def _correl(x, y, lag):
     return (sxy - sx * sy / n) / ((vx * vy) ** 0.5) if vx > 0 and vy > 0 else 0.0
 
 
+def _par_100ms(env):
+    """Enveloppe à 10 ms ramenée à 100 ms (somme de 10 valeurs) : pour chercher un décalage de plusieurs secondes sans calcul trop long."""
+    return [sum(env[i:i + 10]) for i in range(0, len(env) - 9, 10)]
+
+
+def paire_reference(pb, pa):
+    """Pistes audio (rang parmi les pistes audio de chaque fichier) qui servent à caler les deux fichiers au son : la même variante de langue
+    des deux côtés, la version originale (anglais) d'abord ; à défaut les premières pistes (musique et bruitages se ressemblent quand même)."""
+    ab = [x for x in pb if x["type"] == "audio"]
+    aa = [x for x in pa if x["type"] == "audio"]
+    if not ab or not aa:
+        return None
+    paires = [(i, k) for i, x in enumerate(ab) for k, y in enumerate(aa) if x["groupe"] == y["groupe"] and not x["groupe"].startswith("com-")]
+    paires.sort(key=lambda p: (ab[p[0]]["lang"] != "eng", p[0], p[1]))
+    return paires[0] if paires else (0, 0)
+
+
+def calage_son(base, idx_base, dur_base, autre, idx_autre, dur_autre, fenetre=10.0):
+    """Décalage entre deux fichiers d'un même film, trouvé au son (08/12, demande de l'utilisateur : ne plus relire toute l'image pour
+    reprendre des pistes). Trois passages de 30 s (20, 50, 80 % du film), cherchés à ±fenetre s dans l'autre fichier, à 100 ms près ;
+    verifier_son affine ensuite chaque piste à 10 ms près. Le même décalage aux trois endroits = même montage ; sinon une scène en plus ou
+    en moins d'un côté, et une piste ne peut pas passer d'un bloc.
+    Renvoie {"etat": "ok" | "montage" | "incertain", "ms": décalage (ms > 0 : les pistes de l'autre fichier sont retardées), "points": [...], "phrase"}."""
+    pts = []
+    n_b = round(30.0 / 0.1)
+    for f in (0.2, 0.5, 0.8):
+        t = dur_base * f
+        eb = _par_100ms(_enveloppe(base, idx_base, t, 30.0))
+        debut = max(0.0, t - fenetre)
+        ea = _par_100ms(_enveloppe(autre, idx_autre, debut, 30.0 + 2 * fenetre))
+        if len(eb) < n_b * 0.9 or len(ea) < len(eb):
+            pts.append({"t": round(t), "ms": None, "r": 0.0})
+            continue
+        best, lag = -2.0, 0
+        for l in range(0, len(ea) - len(eb) + 1):
+            r = _correl(eb, ea, l)
+            if r > best:
+                best, lag = r, l
+        t_autre = debut + lag * 0.1                           # le même son, dans l'autre fichier
+        pts.append({"t": round(t), "ms": round((t - t_autre) * 1000), "r": round(best, 2)})
+    bons = [p for p in pts if p["ms"] is not None and p["r"] >= 0.4]
+    if len(bons) < 2:
+        return {"etat": "incertain", "ms": 0, "points": pts,
+                "phrase": "Le son des deux fichiers ne se ressemble pas assez pour les caler (langues et mixages trop différents) : pistes de l'autre fichier non proposées."}
+    ms = sorted(p["ms"] for p in bons)
+    if ms[-1] - ms[0] > 300:
+        return {"etat": "montage", "ms": 0, "points": pts,
+                "phrase": "Le décalage change en cours de film (" + ", ".join(f"{p['ms'] / 1000:+.1f} s à {p['t'] // 60} min" for p in bons)
+                          + ") : une scène en plus ou en moins d'un côté. Une piste ne peut passer que d'un bloc : pistes de l'autre fichier non proposées."}
+    med = ms[len(ms) // 2]
+    return {"etat": "ok", "ms": med, "points": pts,
+            "phrase": ("Les deux fichiers sont calés, sans décalage." if abs(med) < 100 else
+                       f"L'autre fichier est décalé de {abs(med) / 1000:.1f} s : ses pistes seront {'retardées' if med > 0 else 'avancées'} d'autant.")
+                      + f" Trouvé au son sur {len(bons)} passages, puis affiné piste par piste."}
+
+
 def verifier_son(base, idx_base, autre, idx_autre, ms, duree_base):
     """La piste de l'autre fichier, recalée de « ms », tombe-t-elle sur le son du fichier de base ? Trois passages de 30 s (25, 50, 75 % du film) ;
     on cherche le meilleur accord à ±1,5 s près. Même dans deux langues différentes, musique, bruitages et silences se ressemblent.

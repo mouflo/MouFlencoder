@@ -25,6 +25,7 @@ STYLE = ("Style: Default,Trebuchet MS,18,&H00FFFFFF,&H0000FFFF,&H00000000,&H0000
          "-1,0,0,0,100,100,0,0,1,0.53,0.8,2,20,20,20,1")
 sys.path.insert(0, str(HERE))
 import coreen
+import hdr_st
 ORIG = Path(os.environ.get("MFE_ORIG") or str(SRC))
 # Une seule écriture (03/12) : le module Dolby Vision / Atelier passe un fichier SANS vidéo (audio, sous-titres, chapitres) et dit où prendre
 # la vidéo ({"args": arguments mkvmerge de l'entrée vidéo, "tid": numéro de la piste vidéo dans cette entrée, "octets": taille de la vidéo}).
@@ -189,16 +190,28 @@ def sous_titres_a_retirer(info, retires_audio=()):
             continue
         else:
             out.append((t, f"sous-titre {lg}", True))
+    # 05/12 (règle de l'utilisateur, Avatar 2025) : pas de forcé français de France en texte, mais un forcé VFQ en texte → on garde
+    # le VFQ (un PGS demanderait de l'OCR, peu fiable ; pour des forcés, l'accent ne gêne pas). Le PGS forcé part alors (règle PGS).
+    pris = {x[0]["id"] for x in out}
+    vfq = None
+    fr_txt_f = [x for x in subs if x["properties"].get("language", "und") in FR and est_force(x) and not est_pgs(x) and x["id"] not in vtt]
+    if fr_txt_f and all(x["id"] in pris for x in fr_txt_f):
+        vfq = sorted(fr_txt_f, key=lambda x: (not x["codec"].startswith("SubStation"), x["id"]))[0]   # l'ASS, sinon le SRT
+        out = [x for x in out if x[0] is not vfq]
     # règles du 29/11 : SDH puis PGS
     lg = lambda t: t["properties"].get("language", "und")
     meme = lambda a, b: (lg(a) in FR and lg(b) in FR) or lg(a) == lg(b)
+    nb = lambda t: int(t["properties"].get("tag_number_of_frames") or t["properties"].get("num_index_entries") or 0)
+    # 05/12 : un forcé pas signalé (ni drapeau, ni « forc » dans le nom) se reconnaît à sa taille : < 300, et 5 fois moins qu'une piste
+    # de même langue (Venom 3 : « PGS French » 18 paquets contre 2 138) ; sans ça, il partait comme un complet doublé par un texte
+    fz = lambda t: est_force(t) or (0 < nb(t) < 300 and any(x is not t and meme(t, x) and nb(x) > 5 * nb(t) for x in subs))
     retire = {t["id"] for t, _, _ in out}
     reste = lambda: [t for t in subs if t["id"] not in retire]
     for t in reste():   # un texte SDH ne part que pour un complet normal en texte ; un PGS SDH part pour n'importe quel complet normal
-        if est_sdh(t) and any(x is not t and meme(t, x) and not est_force(x) and not est_sdh(x) and (est_pgs(t) or not est_pgs(x)) for x in reste()):
+        if est_sdh(t) and any(x is not t and meme(t, x) and not fz(x) and not est_sdh(x) and (est_pgs(t) or not est_pgs(x)) for x in reste()):
             out.append((t, "sous-titre SDH (malentendants)", True)); retire.add(t["id"])
     for t in reste():
-        garde = lg(t) in FR and not any(lg(x) in FR and not est_pgs(x) and est_force(x) == est_force(t) for x in reste())
+        garde = lg(t) in FR and not any(lg(x) in FR and not est_pgs(x) and fz(x) == fz(t) for x in reste())
         if est_pgs(t) and not garde:
             out.append((t, "sous-titre PGS (image)", True)); retire.add(t["id"])
     if any(lg(x) in KOR and x["codec"].startswith("SubStation") for x in reste()):   # coréen : l'ASS seule (décision du 29/11)
@@ -206,7 +219,8 @@ def sous_titres_a_retirer(info, retires_audio=()):
             if lg(t) in KOR and t["codec"].startswith("SubRip"):
                 out.append((t, "sous-titre coréen en SRT (l'ASS suffit)", True)); retire.add(t["id"])
     fr = [t for t in subs if t["properties"].get("language") in FR]
-    if fr and all(any(t is x for x, _, _ in out) for t in fr):
+    reste_fr = [t for t in fr if not any(t is x for x, _, _ in out)]
+    if fr and all(t is vfq for t in reste_fr):      # que du canadien (le forcé VFQ gardé ci-dessus ne compte pas) : on garde tout
         out = [x for x in out if x[0] not in fr]          # que du canadien : on le garde plutôt que rien
     return out
 
@@ -247,12 +261,39 @@ st = SRC.stat()
 pr = probe(SRC); mi = mkvinfo(SRC)
 dur0 = float(pr["format"]["duration"])
 KO = coreen.srt_coreen(ORIG) if profil != "anime" else None
-REMPLACE_KO = bool(KO) and coreen.remplacement_demande(ORIG)   # demandé depuis le module « Coréen » de la page
+REMPLACE_KO = bool(KO) and coreen.remplacement_demande(ORIG)
+TEL_QUEL_KO = bool(KO) and coreen.tel_quel_demande(ORIG)   # piste du film ressortie pour les forcés FR (07/12) : synchro déjà réglée   # demandé depuis le module « Coréen » de la page
 if KO and coreen.pistes_coreennes(SRC) and not REMPLACE_KO:
     KO = None   # déjà intégrés : pas de doublon
 if KO:
     log(f"Sous-titres coréens externes trouvés : {KO.name} ({coreen.repliques(KO)} répliques)")
-if REMUX and has_marker(mi) and not pistes_a_retirer(mi) and not KO and not sous_titres_a_retirer(mi, {t["id"] for t, _, _ in pistes_a_retirer(mi)}):   # marqueur posé : seul un retrait de VFQ / AD justifie un nouveau passage
+# 15/12 : HDR / Dolby Vision : sous-titres ramenés à 64 % du blanc (réglage QTZ, hdr_st.py). Les nouvelles ASS le sont
+# toujours ; les pistes déjà dans le fichier (ASS, PGS) une seule fois, notée par le marqueur hdr_st.MARQUEUR_NOM.
+# Le module Dolby Vision (MFE_VIDEO) ne traite que des films Dolby Vision.
+_v = next((s for s in pr["streams"] if s["codec_type"] == "video" and not s.get("disposition", {}).get("attached_pic")), {})
+HDR = bool(VIDEO_EXT) or _v.get("color_transfer") in ("smpte2084", "arib-std-b67") or any(
+    "dovi" in (x.get("side_data_type") or "").lower() for x in _v.get("side_data_list") or [])
+HDR_A_FAIRE = HDR and not hdr_st.marque(mi)
+
+
+def pgs_externes(video):
+    """SRT validés dans le module « Sous-titres en image » (pgsmod.py, 05/12) : posés à côté du film avec le drapeau .pgs-valide."""
+    v = Path(video)
+    for r in {v.stem, re.sub(r"-MouFlo(?=\]?$)", "", v.stem)}:
+        f = v.with_name(r + ".pgs-valide")
+        if f.exists():
+            try:
+                l = json.loads(f.read_text(encoding="utf-8"))
+            except ValueError:
+                return []
+            return [dict(x, chemin=str(v.with_name(x["fichier"]))) for x in l if v.with_name(x["fichier"]).exists()]
+    return []
+
+
+PGS_EXT = pgs_externes(ORIG) if profil != "anime" else []
+if PGS_EXT:
+    log("Sous-titres validés à intégrer (module Sous-titres en image) : " + ", ".join(f"{x['nom']} ({x['fichier']})" for x in PGS_EXT))
+if REMUX and has_marker(mi) and not HDR_A_FAIRE and not pistes_a_retirer(mi) and not KO and not PGS_EXT and not sous_titres_a_retirer(mi, {t["id"] for t, _, _ in pistes_a_retirer(mi)}):   # marqueur posé : seul un retrait de VFQ / AD justifie un nouveau passage
     log("DEJA : le marqueur est déjà posé, pistes déjà harmonisées"); sys.exit(3)
 if not POST:
     if (time.time() - st.st_mtime) < min_age * 60:
@@ -312,7 +353,10 @@ try:
         is_forced = lambda t: bool(t["properties"].get("forced_track")) or bool(re.search(r"forc", name(t), re.I))
         retrait = pistes_a_retirer(ei)
         ret_ids = {t["id"] for t, _, _ in retrait}
-        ret_sub = sous_titres_a_retirer(ei, ret_ids)
+        # SRT validés (pgsmod, 05/12) : pistes « virtuelles » du film pour les règles (le PGS du même genre part, défaut, ordre)
+        ext_t = [{"id": -1 - i, "type": "subtitles", "codec": "SubRip/SRT", "ext": x["chemin"],
+                  "properties": {"language": x["lang"], "track_name": x["nom"], "forced_track": bool(x["force"])}} for i, x in enumerate(PGS_EXT)]
+        ret_sub = [x for x in sous_titres_a_retirer(dict(ei, tracks=ei["tracks"] + ext_t), ret_ids) if x[0]["id"] >= 0]
         sub_ids = {t["id"] for t, _, _ in ret_sub}
         if retrait or ret_sub:
             audio = [t for t in audio if t["id"] not in ret_ids]
@@ -342,6 +386,17 @@ try:
                 fail(f"ASS vide pour la piste {t['id']} ({cues} répliques dans le SRT)")
             log(f"  piste {t['id']} ({lang(t)}{' forcé' if is_forced(t) else ''}) : {cues} répliques SRT -> {ndlg} lignes ASS")
             ass_files.append((t, ass))
+        for t in ext_t:   # SRT validés : même conversion que les SRT du film
+            ass = work / f"x{-t['id']}.ass"
+            if run(NICE + ["ffmpeg", "-hide_banner", "-v", "error", "-y", "-sub_charenc", "UTF-8", "-i", t["ext"], "-c:s", "ass", "-f", "ass", str(ass)]).returncode != 0:
+                fail(f"conversion ASS du sous-titre validé {Path(t['ext']).name}")
+            out = styliser(ass)
+            cues = Path(t["ext"]).read_text(encoding="utf-8", errors="replace").count("-->")
+            ndlg = sum(1 for l in out if l.startswith("Dialogue:"))
+            if cues > 0 and ndlg == 0:
+                fail(f"ASS vide pour le sous-titre validé {Path(t['ext']).name}")
+            log(f"  sous-titre validé {Path(t['ext']).name} ({lang(t)}{' forcé' if is_forced(t) else ''}) : {cues} répliques SRT -> {ndlg} lignes ASS")
+            ass_files.append((t, ass))
         ko_conv = [t for t, _ in ass_files if lang(t) in KOR]   # SRT coréen du fichier converti : l'ASS seule reste (décision du 29/11)
         if ko_conv:
             ret_sub = ret_sub + [(t, "sous-titre coréen en SRT (l'ASS suffit)", True) for t in ko_conv]
@@ -351,7 +406,10 @@ try:
         ko_pistes = []
         ko_doute = False
         ko_cal = None   # recalage appliqué (v, d, morceaux) : repris tel quel sur un ASS d'origine
-        if KO:   # contrôle de synchro du coréen externe contre une piste texte du film, avant toute intégration (règle du 29/11)
+        if KO and TEL_QUEL_KO:
+            ko_txt = coreen.texte_srt(KO)
+            log("  coréen : piste déjà intégrée et réglée, reprise telle quelle pour y ajouter les forcés FR (pas de nouvelle mesure)")
+        elif KO:   # contrôle de synchro du coréen externe contre une piste texte du film, avant toute intégration (règle du 29/11)
             ko_txt = coreen.texte_srt(KO)
             refs = coreen.references(subs)   # anglais complet d'abord : même choix que l'analyse du module « Coréen »
             m = None
@@ -397,6 +455,9 @@ try:
                 + (", recalé" if ko_cal else "") + ", non par défaut")
         elif KO:
             ko_srt = work / "ko.srt"
+            ko_txt, n_dbl = coreen.sans_doublons(ko_txt)
+            if n_dbl:
+                log(f"  coréen : {n_dbl} réplique(s) en double exact retirée(s) (mêmes horaires, même texte)")
             ko_srt.write_text(ko_txt, encoding="utf-8")
             ko_ass = work / "ko.ass"
             if run(NICE + ["ffmpeg", "-hide_banner", "-v", "error", "-y", "-i", str(ko_srt), "-c:s", "ass", "-f", "ass", str(ko_ass)]).returncode != 0:
@@ -419,23 +480,89 @@ try:
         forced_fr_ass = next((a for a in ass_files if lang(a[0]) in FR and is_forced(a[0]) and not canadien(a[0])[0]), None) \
             or next((a for a in ass_files if lang(a[0]) in FR and is_forced(a[0])), None)
         # fichier déjà harmonisé (pas de nouvelle ASS) : le défaut va au forcé français de France existant, de préférence en ASS
+        # 05/12 : aussi quand de nouvelles ASS sont faites sans forcé parmi elles (Avatar 2025 : forcés en PGS seulement → aucun défaut)
         defaut_exist = None
-        if not ass_files:
-            fr_forces = [t for t in gardes if lang(t) in FR and is_forced(t)]
-            fr_forces.sort(key=lambda t: (canadien(t)[0], not t["codec"].startswith("SubStation"), t["id"]))
+        if forced_fr_ass is None:
+            nbf = lambda t: int(t["properties"].get("tag_number_of_frames") or 0)
+            fr_forces = [t for t in gardes if lang(t) in FR and (is_forced(t) or (0 < nbf(t) < 300 and any(
+                x is not t and lang(x) in FR and nbf(x) > 5 * nbf(t) for x in subs)))]       # forcé non signalé (05/12)
+            fr_forces.sort(key=lambda t: (canadien(t)[0], est_pgs(t), not t["codec"].startswith("SubStation"), t["id"]))
             defaut_exist = fr_forces[0] if fr_forces else None
+        # 07/12 (règle de l'utilisateur) : la piste coréenne porte aussi les forcés français, en haut de l'écran ; le forcé garde sa piste
+        ko_fusion = set()
+        ko_cibles = [a for t, a in ass_files if lang(t) in KOR]
+        if ko_pistes or ko_cibles:
+            force_txt = ""
+            if forced_fr_ass is not None:
+                force_txt = forced_fr_ass[1].read_text(encoding="utf-8", errors="replace")
+            elif defaut_exist is not None and defaut_exist["codec"].startswith(("SubStation", "SubRip")):
+                fx = work / f"force{defaut_exist['id']}.{'ass' if defaut_exist['codec'].startswith('SubStation') else 'srt'}"
+                run(["mkvextract", str(enc), "tracks", f"{defaut_exist['id']}:{fx}"])
+                if fx.suffix == ".srt" and fx.exists():
+                    fa = fx.with_suffix(".ass")
+                    if run(["ffmpeg", "-hide_banner", "-v", "error", "-y", "-i", str(fx), "-c:s", "ass", "-f", "ass", str(fa)]).returncode == 0:
+                        fx = fa
+                if fx.suffix == ".ass" and fx.exists():
+                    force_txt = fx.read_text(encoding="utf-8-sig", errors="replace")
+            for f in ([p for p, _ in ko_pistes] + ko_cibles) if force_txt else []:
+                txt, n = coreen.ajouter_force_fr(f.read_text(encoding="utf-8"), force_txt, STYLE)
+                if n:
+                    f.write_text(txt, encoding="utf-8")
+                    ko_fusion.add(str(f))
+                    log(f"  coréen : {n} forcés français ajoutés en haut de l'écran (le forcé garde sa piste)")
+            ko_pistes = [(p, "Coréen + forcés FR (ASS)" if str(p) in ko_fusion else nm) for p, nm in ko_pistes]
+        for f, _ in ko_pistes:   # 08/12 : réplique au-delà de la fin du film (crédit du traducteur, Deadpool : +37 s) : coupée à la fin
+            txt, n_c, n_r = coreen.couper_fin(f.read_text(encoding="utf-8"), dur0)
+            if n_c or n_r:
+                f.write_text(txt, encoding="utf-8")
+                log(f"  coréen : {n_c} réplique(s) raccourcie(s) et {n_r} retirée(s), elles dépassaient la fin du film ({dur0:.1f} s)")
+        hdr_rempl = []      # 15/12 : (piste du fichier, copie réglée pour le HDR) : la copie prend sa place
+        if HDR:
+            for f in [a for _, a in ass_files] + [p for p, _ in ko_pistes]:
+                txt, fait = hdr_st.assombrir_ass(f.read_text(encoding="utf-8", errors="replace"))
+                if fait:
+                    f.write_text(txt, encoding="utf-8")
+            cibles = [t for t in gardes if t["codec"].startswith("SubStation") or est_pgs(t)] if HDR_A_FAIRE else []
+            if cibles:
+                ext_h = {t["id"]: work / f"h{t['id']}.{'ass' if t['codec'].startswith('SubStation') else 'sup'}" for t in cibles}
+                run(NICE + ["mkvextract", str(enc), "tracks"] + [f"{i}:{x}" for i, x in ext_h.items()])
+                bilan = []
+                for t in cibles:
+                    x = ext_h[t["id"]]
+                    if not x.exists() or not x.stat().st_size:
+                        fail(f"extraction de la piste {t['id']} pour le réglage HDR des sous-titres")
+                    if x.suffix == ".ass":
+                        txt, fait = hdr_st.assombrir_ass(x.read_text(encoding="utf-8-sig", errors="replace"))
+                        if fait:
+                            x.write_text(txt, encoding="utf-8")
+                        bilan.append(f"{t['id']} ASS " + ("à 64 %" if fait else "déjà réglée"))
+                    else:
+                        d, niv, fait = hdr_st.assombrir_sup(x.read_bytes())
+                        if fait:
+                            x.write_bytes(d)
+                        bilan.append(f"{t['id']} PGS " + (f"{round(niv * 100)} % -> 64 %" if fait else
+                                                          f"laissé ({'déjà à ' + str(round(niv * 100)) + ' %' if niv else 'aucune image lue'})"))
+                    if fait:
+                        hdr_rempl.append((t, x))
+                log("  HDR : sous-titres du fichier ramenés à 64 % du blanc : " + " ; ".join(bilan))
+            if ass_files or ko_pistes:
+                log(f"  HDR : nouvelles pistes ASS à 64 % du blanc ({len(ass_files) + len(ko_pistes)})")
         mux = ["mkvmerge", "-o", str(work / "final.mkv")]
-        if ass_files and FONT.exists() and not any(a.get("file_name", "").lower().startswith("trebucbd") for a in ei.get("attachments", [])):
+        if (ass_files or ko_fusion) and FONT.exists() and not any(a.get("file_name", "").lower().startswith("trebucbd") for a in ei.get("attachments", [])):
             mux += ["--attachment-name", "trebucbd.ttf", "--attachment-mime-type", "font/ttf", "--attach-file", str(FONT)]
         if (ko_pistes or ko_police) and coreen.FONT.exists() and not any(a.get("file_name", "").lower().startswith("nanumgothic") for a in ei.get("attachments", [])):
             mux += ["--attachment-name", coreen.FONT.name, "--attachment-mime-type", "font/ttf", "--attach-file", str(coreen.FONT)]
         if not has_marker(ei):
             mux += ["--attachment-name", MARKER_NAME, "--attachment-mime-type", "text/plain", "--attach-file", str(MARKER)]
+        if HDR and not hdr_st.marque(ei):
+            mh = work / hdr_st.MARQUEUR_NOM
+            mh.write_text(hdr_st.MARQUEUR_TXT, encoding="utf-8")
+            mux += ["--attachment-name", hdr_st.MARQUEUR_NOM, "--attachment-mime-type", "text/plain", "--attach-file", str(mh)]
         # drapeaux des pistes d'origine
         if fr_audio:
             for t in audio: mux += ["--default-track-flag", f"{t['id']}:{'yes' if t is fr_audio[0] else 'no'}"]
         if ass_files:
-            for t in gardes: mux += ["--default-track-flag", f"{t['id']}:no"]
+            for t in gardes: mux += ["--default-track-flag", f"{t['id']}:{'yes' if t is defaut_exist else 'no'}"]
         elif ret_sub or defaut_exist:
             for t in gardes: mux += ["--default-track-flag", f"{t['id']}:{'yes' if t is defaut_exist else 'no'}"]
         for t in gardes:   # ASS d'un passage précédent nommées « … (SRT) (ASS) » : on remet le nom au propre
@@ -443,24 +570,43 @@ try:
                 mux += ["--track-name", f"{t['id']}:{(nom_sans_format(name(t)) or 'Complets') + ' (ASS)'}"]
         if retrait:
             mux += ["--audio-tracks", "!" + ",".join(str(t["id"]) for t, _, _ in retrait)]
-        if ret_sub:
-            mux += ["--subtitle-tracks", "!" + ",".join(str(t["id"]) for t, _, _ in ret_sub)]
+        if ret_sub or hdr_rempl:
+            mux += ["--subtitle-tracks", "!" + ",".join(str(t["id"]) for t in [x[0] for x in ret_sub] + [x[0] for x in hdr_rempl])]
         mux.append(str(enc))
         for t, ass in ass_files:
             isf = is_forced(t); dflt = forced_fr_ass is not None and t is forced_fr_ass[0]
             nm = (nom_sans_format(name(t)) or ("Forcés" if isf else "Complets")) + " (ASS)"
+            if str(ass) in ko_fusion:
+                nm = "Coréen + forcés FR (ASS)"
             mux += ["--language", f"0:{lang(t)}", "--track-name", f"0:{nm}", "--default-track-flag", f"0:{'yes' if dflt else 'no'}",
                     "--forced-display-flag", f"0:{'yes' if isf else 'no'}", str(ass)]
         for f, nm in ko_pistes:
             mux += ["--language", "0:kor", "--track-name", f"0:{nm}", "--default-track-flag", "0:no", "--forced-display-flag", "0:no", "--sub-charset", "0:UTF-8", str(f)]
+        for t in ext_t:   # le SRT validé lui-même, gardé à côté de son ASS comme pour les pistes du film
+            mux += ["--language", f"0:{lang(t)}", "--track-name", f"0:{name(t)}", "--default-track-flag", "0:no",
+                    "--forced-display-flag", f"0:{'yes' if is_forced(t) else 'no'}", "--sub-charset", "0:UTF-8", t["ext"]]
+        pos_h = {}
+        for t, x in hdr_rempl:   # copie réglée pour le HDR : mêmes langue, nom (remis au propre comme plus haut) et drapeaux
+            nm = name(t)
+            if t["codec"].startswith("SubStation") and nm:
+                nm = (nom_sans_format(nm) or "Complets") + " (ASS)"
+            dflt = (t is defaut_exist) if (ass_files or ret_sub or defaut_exist is not None) else bool(t["properties"].get("default_track"))
+            pos_h[t["id"]] = f"{1 + len(ass_files) + len(ko_pistes) + len(ext_t) + len(pos_h)}:0"
+            mux += ["--language", f"0:{lang(t)}", "--track-name", f"0:{nm}", "--default-track-flag", f"0:{'yes' if dflt else 'no'}",
+                    "--forced-display-flag", f"0:{'yes' if t['properties'].get('forced_track') else 'no'}",
+                    "--hearing-impaired-flag", f"0:{'yes' if t['properties'].get('flag_hearing_impaired') else 'no'}"]
+            if x.suffix == ".ass":
+                mux += ["--sub-charset", "0:UTF-8"]
+            mux.append(str(x))
         order = [f"0:{t['id']}" for t in tracks if t["type"] == "video"]
         if VIDEO_EXT:   # entrée vidéo à part, en dernier dans la commande, en premier dans le fichier
             mux += list(VIDEO_EXT["args"])
-            order = [f"{1 + len(ass_files) + len(ko_pistes)}:{VIDEO_EXT['tid']}"] + order
+            order = [f"{1 + len(ass_files) + len(ko_pistes) + len(ext_t) + len(hdr_rempl)}:{VIDEO_EXT['tid']}"] + order
         aud = fr_audio + [t for t in audio if t not in fr_audio] if fr_audio else audio
         order += [f"0:{t['id']}" for t in aud]
         order += [f"{i + 1}:0" for i in range(len(ass_files))]
-        order += [f"0:{t['id']}" for t in tracks if t["type"] not in ("video", "audio") and t["id"] not in sub_ids]
+        order += [pos_h.get(t["id"], f"0:{t['id']}") for t in tracks if t["type"] not in ("video", "audio") and t["id"] not in sub_ids]
+        order += [f"{len(ass_files) + len(ko_pistes) + i + 1}:0" for i in range(len(ext_t))]
         order += [f"{len(ass_files) + i + 1}:0" for i in range(len(ko_pistes))]
         mux += ["--track-order", ",".join(order)]
         r = run(mux)

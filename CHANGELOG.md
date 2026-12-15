@@ -1,5 +1,22 @@
 # Historique
 
+## 1.54 — 15 décembre 2026
+
+Du 5 au 15 décembre : Dolby Vision plus fin, sous-titres (coréen, PGS, HDR) et traitement automatique. Détail DV dans [docs/DOLBY-VISION.md](docs/DOLBY-VISION.md).
+
+- **05/12** — Dolby Vision :
+  - **couche d'un autre épisode** reconnue (repères de plan identiques à une couche déjà contrôlée) : « couche à refaire » au lieu d'un faux glissement (1.23) ;
+  - **source en profil 5** pour un hybride : couche convertie en 8.1, suivi de luminosité à la place du contrôle des couleurs ; outil pour juger une source sur un téléchargement partiel (1.24) ;
+  - **hybride d'une saison entière**, avec choix des meilleures pistes pour toute la saison (1.25).
+- **05/12** — Sous-titres en image (PGS) : SRT français, anglais et forcé cherchés en ligne, calés sur les temps des PGS, posés à côté du film pour réglage à l'œil, puis intégrés. Règle des forcés VFQ.
+- **07/12** — Coréen : forcés français en haut de la piste coréenne. Traduction de contrôle par NLLB-200 (600M pour le contrôle, 1.3B pour les exemples). Page « Sous-titres » : un film à valider à la fois.
+- **08/12** — L'Atelier devient la page **Pistes** : calage au son sur trois passages (quelques secondes au lieu d'une relecture complète de l'image), refus immédiat si les durées diffèrent de plus d'une minute. Liste des films sans coréen (une requête Emby).
+- **09/12** — Dolby Vision : couche **décalée partout sauf le générique** reconnue (trois preuves) et réparée ; le contrôle final tolère ce même passage. Coréen : lots de recherche en continu, jour et nuit.
+- **15/12** :
+  - faux « piste introuvable » après un remux coréen : nouvelles tentatives pendant 10 min avant l'erreur (1.52) ;
+  - **sous-titres HDR / Dolby Vision à 64 % du blanc** (ASS et PGS, une seule fois par fichier, réglage QTZ) (1.53) ;
+  - **traitement automatique des nouveaux fichiers** : épisodes encodés ou harmonisés, films harmonisés, contrôle des fichiers abîmés avant tout traitement, ligne dans le bilan Telegram (1.54).
+
 ## 1.22 — 4 décembre 2026
 
 Trois semaines de travail sur le **Dolby Vision**, plus plusieurs modules nouveaux. Le détail technique du DV est dans [docs/DOLBY-VISION.md](docs/DOLBY-VISION.md).

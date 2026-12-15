@@ -12,6 +12,7 @@ les plans de la couche pile sur de vraies coupes, morceau par morceau : on obtie
 Convention : décalage = image vidéo - image couche ; > 0 : couche en avance (on lui ajoute des images), < 0 : en retard (on en retire).
 La vidéo n'est jamais réencodée : seule la couche est reconstruite, puis réinjectée avec dovi_tool et remise en MKV avec mkvmerge."""
 import array
+import base64
 import bisect
 import hashlib
 import itertools
@@ -26,6 +27,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import unicodedata
 import zlib
 from collections import Counter
 from pathlib import Path
@@ -90,6 +92,11 @@ def init_db():
         core.sql("ALTER TABLE dv_jobs ADD COLUMN opts TEXT")               # choix de l'utilisateur (Atelier de pistes : pistes cochées, recalage)
     core.sql("CREATE TABLE IF NOT EXISTS dv_cote(cle TEXT PRIMARY KEY, ts REAL)")      # fichiers mis de côté par l'utilisateur (03/12)
     core.sql("CREATE TABLE IF NOT EXISTS atelier_lots(id INTEGER PRIMARY KEY AUTOINCREMENT, base_dir TEXT, autre_dir TEXT, created REAL, paires TEXT)")
+    cols = [r[1] for r in core.sql("PRAGMA table_info(atelier_lots)")]
+    if "kind" not in cols:                 # 05/12 : saisons d'hybrides (couche + pistes) à côté de celles de l'Atelier
+        core.sql("ALTER TABLE atelier_lots ADD COLUMN kind TEXT DEFAULT 'atelier'")
+    if "ecartes" not in cols:
+        core.sql("ALTER TABLE atelier_lots ADD COLUMN ecartes TEXT")
 
 
 def deplacer(d):
@@ -297,6 +304,8 @@ def historique():
     for k, js in par.items():
         dern = next((j for j in reversed(js) if j["status"] != "skipped"), js[-1])     # « déjà fait » n'apprend rien de neuf
         etat, note = _etat_fichier(dern, actifs.get(k))
+        if etat == "a_voir" and dern["kind"] == "hybrid" and dern["verdict"] == "HYBRIDE_OK" and dern["mode"] == "analyse" and '"lot"' in (dern.get("opts") or ""):
+            etat, note = "ok", "suivi dans « Hybride › Une saison entière »"
         if etat == "a_voir" and dern["kind"] == "atelier" and '"lot"' in (dern.get("opts") or ""):
             etat, note = "ok", "suivi dans « Pistes › Une saison entière »"       # 03/12 : une saison ne remplit plus la liste « À regarder »
         if etat == "a_voir" and k in cotes and cotes[k] >= (dern["finished"] or dern["added"] or 0):
@@ -375,6 +384,11 @@ def conseil(j, res, livre=""):
     if v.endswith("_REFUS"):
         return c("voir", "Impossible avec ces fichiers : " + (j["summary"] or "voir le rapport").split(" : ")[0].rstrip(".") + ".",
                  "Rien à faire ici. Essaie avec une autre version du film, puis retire cette ligne.", None)
+    if kind == "fix" and v == "INCERTAIN" and (res.get("synchro") or {}).get("verdict") in ("DECALE", "VARIABLE", "GLISSE"):
+        # 09/12 : la couche était vraiment décalée ; « classer » aurait gardé le décalage (The Mandalorian S02E08)
+        return c("reparer", "La couche Dolby Vision est décalée et la réparation a été refusée au contrôle final. Ton fichier n'a pas été touché : il est toujours décalé.",
+                 "Ne le classe pas. Réessaie la réparation en copie de test : regarde-la sur la télé, puis range-la si elle est bonne. Le rapport dit pourquoi le contrôle a refusé.",
+                 A("fixtest", "🔧 Réessayer la réparation (copie de test)", path=base))
     if kind == "fix" and v == "INCERTAIN":
         return c("verifier", "Une réparation a été tentée, mais le contrôle final l'a refusée (le résultat n'était pas meilleur). Ton fichier n'a pas été touché.",
                  "Souvent, le fichier était bon (fausse alerte dans un générique). Regarde la planche d'images du rapport : si c'est bon, classe-le.",
@@ -401,6 +415,18 @@ def conseil(j, res, livre=""):
                  "Regarde la planche d'images du rapport. Si ça ne te gêne pas, classe-le ; sinon cherche une autre version. Une télé sans Dolby Vision n'est jamais concernée.",
                  A("valider", "✅ C'est bon, classer"), court=f"{combien}{quand}" + (f" ({g['court']})" if g.get("court") else ""),
                  serie="Version un peu différente de celle de la couche : des images ont une lumière réglée pour d'autres plans.")
+    if v == "INCOMPATIBLE" and res.get("autre_episode"):
+        ae = res["autre_episode"]
+        de = f"celle de {ae['proprietaire']['nom']}" if ae["proprietaire"] else "recopiée d'un autre épisode"
+        quoi = f"La couche Dolby Vision n'est pas celle de cet épisode : c'est {de} (erreur de la release)."
+        if ((res.get("hdr10plus") or {}).get("sur_coupes") or 0) >= 0.6:
+            return c("refaire", quoi + " Le HDR10+ du fichier, lui, est bon.",
+                     "Cherche une autre version de l'épisode ; sinon refais la couche à partir du HDR10+ (l'image n'est "
+                     "pas réencodée, l'original part dans la Corbeille).", A("gen", "✨ Refaire la couche", path=base),
+                     court=de, serie="La couche Dolby Vision est celle d'un autre épisode (erreur de la release).")
+        return c("refaire", quoi, "Cherche une autre version de l'épisode ; sinon retire la couche : le fichier devient "
+                 "un HDR10 normal, aux couleurs justes partout.", A("strip", "Retirer la couche", path=base),
+                 court=de, serie="La couche Dolby Vision est celle d'un autre épisode (erreur de la release).")
     if v == "INCOMPATIBLE" and res.get("glissement"):
         g = res["glissement"]
         return c("refaire", f"La couche Dolby Vision glisse peu à peu : {abs(g['debut']):.0f} s d'écart au début, {abs(g['fin']):.0f} s à la fin. "
@@ -532,13 +558,50 @@ def bibliotheque():
 _RECH = {"t": 0.0, "poub": []}
 
 
+def _norm(s):
+    """Texte comparable : minuscules, sans accents, ponctuation des noms de fichiers (. _ - ' [ ] ( )) changée en espaces (07/12)."""
+    s = unicodedata.normalize("NFD", (s or "").lower())
+    s = "".join(c for c in s if not unicodedata.combining(c))
+    return " " + re.sub(r"[\s._\-'’\[\]()+,]+", " ", s).strip() + " "
+
+
+_RECH_VERROU = threading.Lock()
+
+
 def rechercher(q, limit=40, k=None):
-    """Recherche de fichiers pour l'hybride : médiathèque + dossiers « Poubelle » de Sonarr/Radarr (les versions remplacées y attendent souvent)."""
-    q = (q or "").strip().lower()
-    if len(q) < 2:
+    """Recherche de fichiers pour l'hybride : médiathèque + dossiers « Poubelle » de Sonarr/Radarr (les versions remplacées y attendent souvent).
+    07/12 : sans accents ni ponctuation ; un seul parcours des téléchargements à la fois ; mots entiers du NOM d'abord."""
+    mots = _norm(q).split()
+    if len("".join(mots)) < 2:
         return []
-    mots = q.split()
     lib = core.load_library()["items"]
+    with _RECH_VERROU:
+        _recharger_poubelles()
+    res, vus = [], set()
+    for x in lib:
+        if all(m in _norm(x["p"]) for m in mots):
+            res.append({"p": x["p"], "sz": x["sz"], "o": "Médiathèque", "vr": x.get("vr"), "h": x.get("h")})
+            vus.add(x["p"])
+    for x in _RECH["poub"]:
+        if x["p"] not in vus and all(m in _norm(x["p"]) for m in mots):
+            res.append(x)
+    # d'abord les fichiers dont le NOM contient tous les mots en entier, puis tous les mots en début de mot, puis le reste (dossier) ;
+    # 03/12 : « transfor » montrait des One Piece « transformé » avant le Transformers des téléchargements, 13e et caché en bas de liste ;
+    # pour la source Dolby Vision, les téléchargements passent devant la médiathèque
+    rang = {"Téléchargements": 0, "Poubelle Sonarr/Radarr": 1, "Médiathèque": 2} if k == "src" else {"Médiathèque": 0, "Téléchargements": 1, "Poubelle Sonarr/Radarr": 2}
+
+    def niveau(p):
+        n = _norm(os.path.basename(p))
+        if all(f" {m} " in n for m in mots):
+            return 0
+        if all(f" {m}" in n for m in mots):
+            return 1
+        return 2 if all(m in n for m in mots) else 3
+    res.sort(key=lambda r: (niveau(r["p"]), rang.get(r["o"], 3), -r["sz"]))
+    return [dict(r, file=os.path.basename(r["p"])) for r in res[:limit]]
+
+
+def _recharger_poubelles():
     if time.time() - _RECH["t"] > 120:
         poub, deja = [], set()
         for racine in (Path(core.NAS_ROOT) / "Downloads" / "Poubelle", Path(core.NAS_ROOT) / "Downloads"):
@@ -557,19 +620,6 @@ def rechercher(q, limit=40, k=None):
                         except OSError:
                             pass
         _RECH.update(t=time.time(), poub=poub)
-    res, vus = [], set()
-    for x in lib:
-        if all(m in x["p"].lower() for m in mots):
-            res.append({"p": x["p"], "sz": x["sz"], "o": "Médiathèque", "vr": x.get("vr"), "h": x.get("h")})
-            vus.add(x["p"])
-    for x in _RECH["poub"]:
-        if x["p"] not in vus and all(m in x["p"].lower() for m in mots):
-            res.append(x)
-    # d'abord les fichiers dont le NOM contient tous les mots (03/12 : « transfor » montrait des One Piece « transformé » avant le Transformers des
-    # téléchargements, 13e et caché en bas de liste) ; pour la source Dolby Vision, les téléchargements passent devant la médiathèque
-    rang = {"Téléchargements": 0, "Poubelle Sonarr/Radarr": 1, "Médiathèque": 2} if k == "src" else {"Médiathèque": 0, "Téléchargements": 1, "Poubelle Sonarr/Radarr": 2}
-    res.sort(key=lambda r: (not all(m in os.path.basename(r["p"]).lower() for m in mots), rang.get(r["o"], 3), -r["sz"]))
-    return [dict(r, file=os.path.basename(r["p"])) for r in res[:limit]]
 
 
 RACCOURCIS = (("Provisoire", "Downloads/Provisoire"), ("Téléchargements", "Downloads"), ("Poubelle Sonarr/Radarr", "Downloads/Poubelle"),
@@ -674,9 +724,14 @@ def _avance(frac):
     ST["pct"] = max(ST["pct"], PLAGE["a"] + (PLAGE["b"] - PLAGE["a"]) * max(0.0, min(1.0, frac)))
 
 
+LEGERS = ("atelier", "deplacer")   # 08/12 : lancés à la main, rien n'est encodé : Tempo ne les arrête pas, ils passent en tête
+
+
 def _feu_rouge():
-    """Mêmes protections que l'encodage en cours de fichier : pause manuelle (celle du module), jour rouge, Tempo inconnu, Emby qui transcode, chaleur."""
-    return "en pause (manuel)" if core.get("dv_paused") else core.hard_block()
+    """Mêmes protections que l'encodage en cours de fichier : pause manuelle (celle du module), jour rouge, Tempo inconnu, Emby qui transcode, chaleur.
+    Atelier et déplacements : sans Tempo (comme les remux)."""
+    leger = (ST.get("job") or {}).get("kind") in LEGERS
+    return "en pause (manuel)" if core.get("dv_paused") else core.hard_block("remux" if leger else "encode")
 
 
 def _garde(stop):
@@ -771,7 +826,18 @@ def _run(cmd, sortie=None, attendu=None, gui=False, journal=False, **k):
 
 
 def _cle_cache(path, s):
-    return hashlib.sha1(f"{path}|{s['size']}|{int(s['mtime'])}|{VERSION_MESURE}".encode()).hexdigest()[:16]
+    p5 = "|p5en81" if s.get("p5_en_81") else ""        # couche d'un profil 5 convertie en 8.1 : rangée à part (05/12)
+    return hashlib.sha1(f"{path}|{s['size']}|{int(s['mtime'])}|{VERSION_MESURE}{p5}".encode()).hexdigest()[:16]
+
+
+def _mode_rpu(s):
+    """Options de dovi_tool pour extraire la couche : profil 7 → 8.1 (-m 2) ; profil 5 → 8.1 (-m 3) seulement quand il
+    sert de source à un hybride (s["p5_en_81"]), car son image en couleurs Dolby (IPT) n'est pas celle d'un HDR10."""
+    if s.get("dv") == 7:
+        return ["-m", "2"]
+    if s.get("dv") == 5 and s.get("p5_en_81"):
+        return ["-m", "3"]
+    return []
 
 
 def _flux_hevc(path):
@@ -977,7 +1043,7 @@ def mesurer(path, s, rpu=False, libelle="", p0=0.0, p1=100.0, cpu=False):
     cmd = NICE + ["ffmpeg", "-v", "error", "-nostdin", "-y"] + pre + ["-i", str(path)] + filt
     th, err_rpu = None, []
     if rpu and not av1_rpu and not fr.exists():                 # déjà extraite par extraire_couche() : pas deux fois
-        prof = ["-m", "2"] if s.get("dv") == 7 else []          # profil 7 (Blu-ray complet) : converti en 8.1, la couche FEL/MEL est abandonnée
+        prof = _mode_rpu(s)                                     # profil 7 (Blu-ray complet) : converti en 8.1, la couche FEL/MEL est abandonnée
 
         def couche():
             ff = _flux_hevc(path)
@@ -1487,7 +1553,7 @@ def extraire_couche(path, s, libelle):
     if fr.exists():
         return fr
     _attendre_feu()
-    prof = ["-m", "2"] if s.get("dv") == 7 else []
+    prof = _mode_rpu(s)
     ff = _flux_hevc(path)
     dx = _lancer([DOVI] + prof + ["extract-rpu", "-", "-o", str(fr) + ".part"], stdin=ff.stdout, stdout=subprocess.DEVNULL, stderr=(errf := tempfile.TemporaryFile()))
     ff.stdout.close()
@@ -1949,8 +2015,13 @@ def image_identique(base, sortie, dur, a=0.0, b=100.0):
     for i, t in enumerate((0, max(0.0, dur / 2 - 5), max(0.0, dur - 60))):
         _attendre_feu()
         e1, err1 = _empreintes(base, t)
+        if not e1 and t > 0:   # rien à décoder ici même dans l'original (fin de la vidéo) : on recule de 2 min (07/12)
+            t = max(0.0, t - 120)
+            e1, err1 = _empreintes(base, t)
         e2, err2 = _empreintes(sortie, t)
-        if not _memes_images(e1, e2):
+        if not e1 and not e2:
+            pass   # rien de décodable dans les deux fichiers : la comparaison octet par octet du flux a déjà tout vérifié
+        elif not _memes_images(e1, e2):
             pb.append(f"image décodée différente de l'original vers {fmt_hm(t)}")
         elif err2 > err1:
             pb.append(f"erreurs de décodage vers {fmt_hm(t)} ({err2} contre {err1} pour l'original)")
@@ -1958,7 +2029,31 @@ def image_identique(base, sortie, dur, a=0.0, b=100.0):
     return pb
 
 
-def verifier(sortie, base, s_base, coupes_base, n_video, pile_attendue, a=0.0, b=100.0, h10_attendu=None, nb_attendu=None):
+def generique_apres_recalage(a, g):
+    """09/12 (The Mandalorian S02E08) : fichier réparé à 0 image d'écart partout, sauf le passage de générique que le contrôle
+    avait déjà écarté (decale_sauf_generique : cartons semblables, la comparaison des plans s'y trompe). Le contrôle final,
+    qui ne connaissait pas cette règle, refusait une réparation réussie. Exige : le début du film à 0 image, tout passage
+    différent à l'intérieur de celui du contrôle (déplacé du décalage corrigé, 5 s de marge), pas plus de plans que lui (+2),
+    et au moins 60 % des plans pile ailleurs."""
+    segs = (a or {}).get("segments") or []
+    if not g or len(segs) < 2 or segs[0]["d"] != 0:
+        return None
+    fps = g.get("fps") or 23.976
+    lo, hi = g["debut"] - 5 * fps, g["debut"] + abs(g["d"]) + (g["secondes"] + 5) * fps
+    hors = [x for x in segs if x["d"] != 0]
+    zero = [x for x in segs if x["d"] == 0]
+    if (not hors or any(x["debut"] < lo or x["fin"] > hi for x in hors)
+            or sum(x.get("plans", 0) for x in hors) > g["plans"] + 2):
+        return None
+    tot = sum(x.get("plans", 0) for x in zero) or 1
+    pile = sum(x["pile"] * x.get("plans", 0) for x in zero) / tot
+    if pile < 0.6:
+        return None
+    return {"pile": round(pile, 3), "secondes": round(sum(x["fin"] - x["debut"] for x in hors) / fps),
+            "plans": sum(x.get("plans", 0) for x in hors)}
+
+
+def verifier(sortie, base, s_base, coupes_base, n_video, pile_attendue, a=0.0, b=100.0, h10_attendu=None, nb_attendu=None, generique=None):
     """Contrôle du fichier fabriqué : même vidéo, même durée, mêmes pistes, et sa couche tombe pile sur les coupes de la base, partout, sans décalage.
     h10_attendu : JSON HDR10+ injecté ; le HDR10+ relu dans le fichier doit lui être identique image par image (résultat à part, dans « hdr10p »)."""
     _attendre_feu()
@@ -1998,6 +2093,11 @@ def verifier(sortie, base, s_base, coupes_base, n_video, pile_attendue, a=0.0, b
         if ic["frames"] != n_video:
             pb.append(f"la couche a {ic['frames']} images pour {n_video} images de vidéo")
         a = aligner(ic["scenes"], coupes_base, ic["frames"], n_video)
+        gt = generique_apres_recalage(a, generique) if a["verdict"] != "OK" else None
+        if gt:      # 09/12 : seul reste le passage de générique déjà écarté au contrôle
+            a = dict(a, verdict="OK", pile=gt["pile"], generique_tolere=gt,
+                     phrase=f"Synchro parfaite (0 image d'écart) : {gt['pile'] * 100:.0f} % des plans pile. Seul le passage de générique "
+                            f"déjà repéré au contrôle ({gt['secondes']} s, {gt['plans']} plans de cartons semblables) donne une autre mesure, sans valeur.")
         if a["verdict"] != "OK":
             pb.append("synchro du fichier fabriqué : " + a.get("phrase", a["verdict"]))
         elif a["pile"] < min(0.5, pile_attendue * 0.9):
@@ -2355,7 +2455,107 @@ def planche(path, s, images, out):
 PLANCHES = core.BASE / "data" / "dv-planches"
 
 
-def decider(d, s, hp=None):
+def _episode(p):
+    """(saison, épisode) d'après le nom du fichier, ou None (film)."""
+    m = re.search(r"[Ss](\d{1,2})[Ee](\d{1,3})", Path(p).name)
+    return (int(m.group(1)), int(m.group(2))) if m else None
+
+
+def _annee(p):
+    m = re.search(r"(?<!\d)((?:19|20)\d\d)(?!\d)", Path(p).name)
+    return m.group(1) if m else None
+
+
+def empreinte_couche(scenes, frames):
+    """Repères de plan de la couche, compressés, gardés dans le résultat du contrôle : le cache des mesures est effacé
+    après 10 jours, l'empreinte reste pour reconnaître plus tard une couche recopiée (05/12)."""
+    r = [x for x in scenes if x > 0]
+    return {"frames": frames, "reperes": base64.b64encode(zlib.compress(array.array("I", r).tobytes(), 9)).decode()}
+
+
+def _reperes_empreinte(e):
+    a = array.array("I")
+    a.frombytes(zlib.decompress(base64.b64decode(e["reperes"])))
+    return list(a)
+
+
+_INDEX = {"ts": 0.0, "liste": []}
+
+
+def _index_couches():
+    """Couches déjà contrôlées : (fichier, verdict, images, repères), dernier contrôle de chaque fichier. Relu au plus
+    toutes les 2 minutes (le banc d'essai rejoue des centaines de contrôles d'affilée)."""
+    if time.time() - _INDEX["ts"] < 120:
+        return _INDEX["liste"]
+    par = {}
+    for r in core.sql("SELECT base, verdict, result FROM dv_jobs WHERE kind IN ('check','fix') AND status='done' "
+                      "AND result IS NOT NULL ORDER BY COALESCE(finished, added), id"):
+        try:
+            res = json.loads(r["result"])
+        except ValueError:
+            continue
+        cou, emp = res.get("couche") or {}, res.get("empreinte_couche")
+        nat = cou.get("nature") or {}
+        if nat.get("fixe") or nat.get("coupes_regulieres"):
+            continue                                     # couche générée : repères réguliers, pareils partout
+        try:
+            if emp:
+                rep, n = _reperes_empreinte(emp), emp["frames"]
+            elif res.get("cache") and (Path(res["cache"]) / "rpu.bin.scenes").exists():
+                sc = (Path(res["cache"]) / "rpu.bin.scenes").read_text().split()
+                rep, n = [int(x) for x in sc if x.isdigit() and int(x) > 0], cou.get("frames") or 0
+            else:
+                continue
+        except (OSError, ValueError, zlib.error):
+            continue
+        v = r["verdict"]
+        if v == "FAIT":
+            v = (res.get("synchro") or {}).get("verdict", v)
+        par[r["base"]] = (r["base"], v, n, rep)
+    _INDEX.update(ts=time.time(), liste=list(par.values()))
+    return _INDEX["liste"]
+
+
+def _meme_couche(A, nA, B, nB):
+    """Même couche, repère pour repère, sur la partie commune (une couche recopiée puis étirée ou coupée à la longueur
+    d'un autre épisode garde ses repères aux mêmes images)."""
+    n = min(nA, nB)
+    if not n or n < 0.5 * max(nA, nB):
+        return False
+    a, b = {x for x in A if x < n - 24}, {x for x in B if x < n - 24}
+    if min(len(a), len(b)) < 100:
+        return False
+    return len(a & b) >= 0.9 * max(len(a), len(b))
+
+
+def couche_ailleurs(path, scenes, frames):
+    """Couche recopiée d'un autre épisode (05/12, Spider-Noir saison 1 de la team Amen : 16 fichiers pour 2 couches ;
+    celle de l'épisode 1, étirée, se retrouve dans les épisodes 3, 4, 5 et 8). On cherche, parmi les couches déjà
+    contrôlées, la même couche dans un AUTRE épisode (même saison et épisode = autre version du même épisode, normal).
+    Films : seulement entre deux films d'années différentes (un hybride partage sa couche avec sa source)."""
+    ep, an = _episode(path), _annee(path)
+    S = [x for x in scenes if x > 0]
+    autres = []
+    for base, v, n, rep in _index_couches():
+        if base == path:
+            continue
+        e2 = _episode(base)
+        if ep:
+            if not e2 or e2 == ep:
+                continue
+        elif e2 or not an or not _annee(base) or _annee(base) == an:
+            continue
+        if _meme_couche(S, frames, rep, n) and os.path.exists(base):
+            autres.append({"fichier": base, "verdict": v, "images": n})
+    if not autres:
+        return None
+    nom = lambda f: (f"S{_episode(f)[0]:02d}E{_episode(f)[1]:02d}" if _episode(f) else _titre_nom(Path(f).name))
+    prop = next((x for x in autres if x["verdict"] == "OK"), None)
+    noms = sorted({nom(x["fichier"]) for x in autres if x is not prop})
+    return {"proprietaire": prop and dict(prop, nom=nom(prop["fichier"])), "partage": noms, "ecart": prop and frames - prop["images"]}
+
+
+def decider(d, s, hp=None, path=None):
     """Verdict d'un contrôle à partir des mesures en cache (d = dossier de mesurer()) — rejouable par le banc d'essai sans relire le film.
     Un verdict négatif (décalée, variable, montage, ne correspond pas) exige deux preuves qui concordent : les repères de plan de la couche ET
     ses changements de réglage (deux informations distinctes de la couche, comparées aux vraies coupes) ; le suivi de luminosité et le HDR10+
@@ -2372,6 +2572,8 @@ def decider(d, s, hp=None):
     v, ph = expliquer(a["verdict"], a["phrase"], s, ic, nat, a, n_video)
     if nat.get("fixe"):
         return v, ph, res
+    if not nat.get("coupes_regulieres"):
+        res["empreinte_couche"] = empreinte_couche(ic["scenes"], ic["frames"])
     L = _l1(d / "rpu.bin")
     ch = [i for i in range(1, len(L)) if L[i] != L[i - 1]]
     a2 = aligner(ch, C, ic["frames"], n_video) if len(ch) >= 30 else None
@@ -2414,8 +2616,44 @@ def decider(d, s, hp=None):
           "Sans effet visible, rien à corriger.")
         v, ph = "OK", (f"Synchro parfaite en dehors du générique de fin : {gs['pile'] * 100:.0f} % des plans tombent pile sur une "
                        "vraie coupe. Le générique, fait de cartons presque identiques, ne permet pas de juger : rien à corriger.")
+    ds = None if (fs or gs or v == "OK") else decale_sauf_generique(a, a2, n_video, s, lum)
+    if ds:
+        res["decale_sauf_generique"] = ds
+        res["synchro_reperes"] = a
+        sens = "EN AVANCE" if ds["d"] > 0 else "EN RETARD"
+        ph = (f"La couche est {sens} de {abs(ds['d'])} images ({abs(ds['d']) / ds['fps']:.2f} s) sur tout le film : les changements de réglage, "
+              f"les repères de plan et la luminosité le disent tous. Seul un passage de {ds['secondes']} s du générique de fin "
+              f"({ds['plans']} plans, à partir de {fmt_hm(ds['debut'] / ds['fps'])}) donne une autre mesure, sans valeur sur des cartons "
+              "qui se ressemblent. Réparable par simple décalage de la couche.")
+        a = res["synchro"] = dict(a2, phrase=ph)
+        c("Générique de fin", "ok", f"Le seul passage qui donne un autre décalage ({ds['secondes']} s, {ds['plans']} plans) est dans le générique "
+          f"de fin : le décalage de {abs(ds['d'])} images vaut pour tout le reste ({ds['pile'] * 100:.0f} % des plans pile).")
+        v = "DECALE"
     if v == "OK":
         return v, ph, res
+    ae = couche_ailleurs(path, ic["scenes"], ic["frames"]) if path and a["verdict"] == "INCOMPATIBLE" else None
+    if ae:                                        # deux preuves : couche identique à celle d'un autre épisode + 0 % pile
+        res["autre_episode"] = ae
+        pr = ae["proprietaire"]
+        if pr:
+            et = ""
+            if ae["ecart"]:
+                nb = f"{abs(ae['ecart']):,}".replace(",", " ")
+                et = f", {'étirée' if ae['ecart'] > 0 else 'coupée'} de {nb} images pour avoir la longueur de cet épisode"
+            txt = (f"La couche est celle de {pr['nom']} (identique repère pour repère{et}), où elle est en synchro "
+                   "parfaite.")
+            if ae["partage"]:
+                txt += " On la retrouve aussi dans : " + ", ".join(ae["partage"]) + "."
+        else:
+            txt = ("La même couche se trouve aussi dans : " + ", ".join(ae["partage"]) + ". Une couche recopiée d'un "
+                   "épisode à l'autre ne peut être juste que pour un seul d'entre eux.")
+        c("Couche d'un autre épisode", "bad", txt)
+        ph = ("La couche Dolby Vision n'est pas celle de cet épisode : " + txt.replace("La couche est celle", "c'est celle", 1)
+              .replace("La même couche", "la même couche", 1) + " Erreur de "
+              "fabrication de la release : aucun recalage possible, il faut une autre version ou une nouvelle couche.")
+        if hp and res["hdr10plus"]["sur_coupes"] >= 0.6:
+            ph += " Le HDR10+ du fichier, lui, suit l'image : une nouvelle couche peut en être générée."
+        return "INCOMPATIBLE", ph, res
     if v in ("INCOMPATIBLE", "INCERTAIN") or (a2 or {}).get("verdict") == "INCOMPATIBLE":
         fps_ = dv._frac(s.get("fps") or "24000/1001") or 23.976
         g = glissement(ic["scenes"], C, ic["frames"], n_video, fps_)
@@ -2487,6 +2725,34 @@ def generique_seul(a, n_video, s, lum):
         return None
     return {"debut": hors[0]["debut"], "secondes": round(sum(x["fin"] - x["debut"] for x in hors) / fps),
             "d": max((x["d"] for x in hors), key=abs), "pile": round(pile, 3), "fps": fps}
+
+
+def decale_sauf_generique(a, a2, n_video, s, lum):
+    """Couche décalée du même nombre d'images sur tout le film, sauf un court passage de la fin (08/12, The Mandalorian S02E08 :
+    changements de réglage à +32 images partout, repères de plan à +32 sauf 25 s de générique à +92 sur 10 plans, luminosité à +36 ;
+    le contrôle concluait « montage différent » et bloquait une réparation pourtant simple).
+    Exige les trois preuves : changements de réglage d'un seul tenant (DECALE, au moins 60 % pile) ; repères de plan au même décalage
+    au début, le passage différent dans les 15 derniers % du film, moins de 2 min et moins de 3 % des plans ; luminosité qui suit à 12 images près."""
+    segs = (a or {}).get("segments") or []
+    s2 = (a2 or {}).get("segments") or []
+    if len(segs) < 2 or len(s2) != 1 or a2.get("verdict") != "DECALE" or (a2.get("pile") or 0) < 0.6:
+        return None
+    dd = s2[0]["d"]
+    if not dd or segs[0]["d"] != dd or (lum or {}).get("etat") != "suit" or abs((lum.get("meilleur") or 0) - dd) > 12:
+        return None
+    hors = [x for x in segs if x["d"] != dd]
+    bons = [x for x in segs if x["d"] == dd]
+    fps = dv._frac((s or {}).get("fps") or "24000/1001") or 23.976
+    plans = sum(x.get("plans", 0) for x in segs) or 1
+    if (not hors or min(x["debut"] for x in hors) < 0.85 * n_video or sum(x["fin"] - x["debut"] for x in hors) > 120 * fps
+            or sum(x.get("plans", 0) for x in hors) > 0.03 * plans):
+        return None
+    tot = sum(x.get("plans", 0) for x in bons) or 1
+    pile = sum(x["pile"] * x.get("plans", 0) for x in bons) / tot
+    if pile < 0.6:
+        return None
+    return {"d": dd, "debut": hors[0]["debut"], "secondes": round(sum(x["fin"] - x["debut"] for x in hors) / fps),
+            "plans": sum(x.get("plans", 0) for x in hors), "pile": round(pile, 3), "fps": fps}
 
 
 def bulle(a, s):
@@ -2615,11 +2881,11 @@ def _check(job, fin=92):
                              "Ce fichier peut quand même servir de source pour un hybride (sa couche est alors récupérée)."), res
     d = mesurer(base, s, rpu=True, libelle="Contrôle : je relis l'image et j'extrais la couche", p0=2, p1=fin)
     _etape("Comparaison : repères et réglages de la couche face aux changements de plan de l'image", fin + 1)
-    v, ph, r2 = decider(d, s)
+    v, ph, r2 = decider(d, s, path=base)
     if v not in ("OK", "GENEREE", "PAS_DE_DV") and s.get("hdr10plus"):          # verdict négatif : le HDR10+ du fichier comme preuve de plus
         js = hdr10plus_json(base, s)
         if js:
-            v, ph, r2 = decider(d, s, scenes_hdr10plus(js))
+            v, ph, r2 = decider(d, s, scenes_hdr10plus(js), path=base)
     res.update(r2)
     if v not in ("OK", "GENEREE") and job.get("id"):                                # preuve à l'œil : 3 repères de la couche et 3 vraies coupes
         try:
@@ -2697,7 +2963,8 @@ def _fix(job):
         vid = preparer_video(base, s, rpu2, work, q(0.04), q(0.45))
         sortie, harmo = finir(base, s, vid, ["--no-video", str(base)], work, q(0.45), q(0.72))     # une seule écriture (03/12)
         res["harmonisation"] = harmo
-        ver = verifier(sortie, base, s, coupes(stats[3]), len(stats[0]), a["pile"], q(0.72), q(0.88), nb_attendu=-1)   # le fichier livré lui-même
+        ver = verifier(sortie, base, s, coupes(stats[3]), len(stats[0]), a["pile"], q(0.72), q(0.88), nb_attendu=-1,   # le fichier livré lui-même
+                       generique=res.get("decale_sauf_generique"))
         res["verification"] = ver
         if not ver["ok"]:
             return "INCERTAIN", "Fichier fabriqué mais refusé au contrôle, l'original n'est pas touché : " + " ; ".join(ver["problemes"]), res
@@ -2780,7 +3047,7 @@ def _gen(job):
     return "FAIT", ("Copie de test prête dans « Tests DV »" if job["mode"] == "test" else "Fichier remplacé, original en Corbeille") + ", " + harmo + ". " + ph, res
 
 
-def comparer_pistes(base, sb, src, ss, segs, n_b=None, n_s=None):
+def comparer_pistes(base, sb, src, ss, segs, n_b=None, n_s=None, son=None):
     """Atelier de pistes : pistes des deux fichiers, recommandations, et recalage de chaque piste audio de l'autre fichier vérifié au son.
     segs = segments de synchro image (aligner) ; un seul segment = décalage constant, seul cas où une piste peut passer d'un fichier à l'autre."""
     fb, fs_ = dv._frac(sb["fps"]) or 23.976, dv._frac(ss["fps"]) or 23.976
@@ -2788,6 +3055,11 @@ def comparer_pistes(base, sb, src, ss, segs, n_b=None, n_s=None):
     if abs(fb - fs_) > 0.01:
         sync["phrase"] = (f"Cadences différentes ({fb:.3f} et {fs_:.3f} images/s) : le son de l'autre fichier n'a pas la même vitesse, il faudrait le réencoder. "
                           "Pistes de l'autre fichier non proposées.")
+    elif son is not None:                     # 08/12 : calage trouvé au son (atelier.calage_son), sans relire l'image
+        if son["etat"] == "ok":
+            sync.update(ok=True, ms=son["ms"], images=round(son["ms"] * fb / 1000), phrase=son["phrase"])
+        else:
+            sync["phrase"] = son["phrase"]
     elif not segs:
         sync["phrase"] = "Les deux images ne se correspondent pas : impossible de recaler les pistes."
     elif len(segs) > 1:
@@ -2852,47 +3124,82 @@ def _dans_nas(d):
     return d
 
 
-def lot_apparier(dir_b, dir_a):
-    return atelier.apparier(_dans_nas(dir_b), _dans_nas(dir_a))
+def couche_deja_bonne(base):
+    """Couche Dolby Vision contrôlée « synchro parfaite » et fichier inchangé depuis (taille à 2 Mo près)."""
+    l = core.sql("SELECT verdict, size FROM dv_last WHERE path IN (?, ?) ORDER BY ts DESC LIMIT 1", (base, _cle_fichier(base)), one=True)
+    try:
+        return bool(l) and l["verdict"] == "OK" and abs((l["size"] or 0) - round(os.path.getsize(base) / 2**20)) <= 2
+    except OSError:
+        return False
 
 
-def lot_creer(dir_b, dir_a):
-    """Saison entière (03/12) : épisodes associés par leur numéro, une comparaison de pistes par paire (dans l'ordre des épisodes)."""
-    ap = lot_apparier(dir_b, dir_a)
+def lot_apparier(dir_b, dir_a, kind="atelier"):
+    ap = atelier.apparier(_dans_nas(dir_b), _dans_nas(dir_a))
+    if kind == "hybrid":                    # 05/12 : couche déjà bonne → rien à faire pour cet épisode
+        ap["deja_bons"] = [x for x in ap["paires"] if couche_deja_bonne(x["base"])]
+        ap["paires"] = [x for x in ap["paires"] if x not in ap["deja_bons"]]
+    return ap
+
+
+def lot_creer(dir_b, dir_a, kind="atelier"):
+    """Saison entière (03/12) : épisodes associés par leur numéro, une analyse par paire (dans l'ordre des épisodes).
+    kind='hybrid' (05/12) : analyse d'hybride (couche Dolby Vision) + comparaison des pistes ; épisodes à couche déjà bonne écartés."""
+    ap = lot_apparier(dir_b, dir_a, kind)
     if not ap["paires"]:
+        if ap.get("deja_bons"):
+            raise ValueError("tous les épisodes associés ont déjà une couche Dolby Vision en synchro parfaite : rien à faire")
         raise ValueError("aucun épisode n'a pu être associé entre les deux dossiers (numéros SxxExx introuvables ou différents)")
-    core.sql("INSERT INTO atelier_lots(base_dir,autre_dir,created,paires) VALUES(?,?,?,?)", (_dans_nas(dir_b), _dans_nas(dir_a), time.time(), json.dumps(ap["paires"])))
+    core.sql("INSERT INTO atelier_lots(base_dir,autre_dir,created,paires,kind,ecartes) VALUES(?,?,?,?,?,?)",
+             (_dans_nas(dir_b), _dans_nas(dir_a), time.time(), json.dumps(ap["paires"]), kind, json.dumps(ap.get("deja_bons") or [])))
     lid = core.sql("SELECT MAX(id) m FROM atelier_lots", one=True)["m"]
     n = 0
     for x in reversed(ap["paires"]):              # en tête de file, le premier épisode passe en premier
-        n += ajouter("atelier", x["base"], x["autre"], mode="analyse", force=True, front=True, opts={"lot": lid})
-    return {"id": lid, "n": len(ap["paires"]), "ajoutes": n, "seul_base": ap["seul_base"], "seul_autre": ap["seul_autre"]}
+        if kind == "hybrid":
+            n += ajouter("hybrid", x["base"], x["autre"], mode="analyse", front=True, opts={"lot": lid})
+        else:
+            n += ajouter("atelier", x["base"], x["autre"], mode="analyse", force=True, front=True, opts={"lot": lid})
+    return {"id": lid, "n": len(ap["paires"]), "ajoutes": n, "seul_base": ap["seul_base"], "seul_autre": ap["seul_autre"],
+            "deja_bons": len(ap.get("deja_bons") or [])}
 
 
 def _lot(lid):
     r = core.sql("SELECT * FROM atelier_lots WHERE id=?", (int(lid),), one=True)
     if not r:
         raise ValueError("saison introuvable")
-    return dict(r, paires=json.loads(r["paires"] or "[]"))
+    k_ = r.keys()
+    return dict(r, paires=json.loads(r["paires"] or "[]"), kind=(r["kind"] if "kind" in k_ else None) or "atelier",
+                ecartes=json.loads((r["ecartes"] if "ecartes" in k_ else None) or "[]"))
 
 
 def lot_etat(lid):
     """Où en est chaque épisode (comparaison, puis fabrication), et les pistes de toute la saison regroupées (une case par langue/variante)."""
     lot = _lot(lid)
+    kind, ok_v = lot["kind"], ("HYBRIDE_OK" if lot["kind"] == "hybrid" else "ATELIER_OK")
     eps, groupes, n_ok = [], {}, 0
     champs = "id,mode,status,verdict,summary"
     for x in lot["paires"]:
-        an = core.sql(f"SELECT {champs},result FROM dv_jobs WHERE kind='atelier' AND mode='analyse' AND base=? AND src=? ORDER BY id DESC LIMIT 1", (x["base"], x["autre"]), one=True)
-        fb = core.sql(f"SELECT {champs} FROM dv_jobs WHERE kind='atelier' AND mode!='analyse' AND base=? AND src=? AND id>? ORDER BY id DESC LIMIT 1",
-                      (x["base"], x["autre"], an["id"] if an else 0), one=True)
+        an = core.sql(f"SELECT {champs},result FROM dv_jobs WHERE kind=? AND mode='analyse' AND base=? AND src=? ORDER BY id DESC LIMIT 1", (kind, x["base"], x["autre"]), one=True)
+        fb = core.sql(f"SELECT {champs} FROM dv_jobs WHERE kind=? AND mode!='analyse' AND base=? AND src=? AND id>? ORDER BY id DESC LIMIT 1",
+                      (kind, x["base"], x["autre"], an["id"] if an else 0), one=True)
         e = {"s": x["s"], "e": x["e"], "base": os.path.basename(x["base"]), "autre": os.path.basename(x["autre"]),
              "ana": {k: an[k] for k in ("id", "status", "verdict", "summary")} if an else None, "fab": dict(fb) if fb else None}
-        if an and an["status"] == "done" and an["verdict"] == "ATELIER_OK":
+        if an and an["status"] == "done" and an["verdict"] == ok_v:
             n_ok += 1
-            p = json.loads(an["result"] or "{}").get("pistes") or {}
+            r_ = json.loads(an["result"] or "{}")
+            p = r_.get("pistes") or {}
             e["sync"] = (p.get("sync") or {}).get("phrase", "")
+            if kind == "hybrid":
+                a_ = r_.get("synchro") or {}
+                rec_ = any(s_.get("d") for s_ in a_.get("segments") or [])
+                e["dv"] = f"Couche {'recalée' if rec_ else 'calée'} ({(a_.get('pile') or 0) * 100:.0f} % des plans pile)"
+                if not p:
+                    e["sync"] = r_.get("pistes_erreur") or "pistes non comparées : celles de ta saison seront gardées"
+            vus_ = set()
             for cote, liste in (("base", p.get("base") or []), ("autre", p.get("autre") or [])):
                 for t_ in liste:
+                    if cote + ":" + atelier.cle_groupe(t_) in vus_:     # 2e piste du même groupe dans cet épisode : comptée une fois
+                        continue
+                    vus_.add(cote + ":" + atelier.cle_groupe(t_))
                     g = groupes.setdefault(cote + ":" + atelier.cle_groupe(t_), {"cote": cote, "cle": atelier.cle_groupe(t_), "type": t_["type"], "variante": t_["variante"],
                                                                               "force": bool(t_.get("force")), "n": 0, "coches": 0, "bloques": 0, "mieux": 0, "formats": Counter(), "avis": Counter()})
                     g["n"] += 1
@@ -2904,6 +3211,8 @@ def lot_etat(lid):
                         g["avis"][t_["avis"]] += 1
         elif an and an["status"] == "done":
             e["refus"] = an["summary"]
+            if an["verdict"] == "HYBRIDE_ATTENTION":
+                e["refus"] = "À examiner : réserves à lire dans « Détails » (fabrication à lancer depuis le rapport)"
         eps.append(e)
     gl = []
     for g in groupes.values():
@@ -2911,37 +3220,51 @@ def lot_etat(lid):
                    "mieux": g["mieux"], "coche": g["coches"] * 2 >= max(1, g["n"]), "format": g["formats"].most_common(1)[0][0] if g["formats"] else "",
                    "avis": g["avis"].most_common(1)[0][0] if g["avis"] else ""})
     gl.sort(key=lambda g: (g["cote"] != "base", g["type"] != "audio", g["variante"], g["force"]))
-    return {"id": lot["id"], "base_dir": lot["base_dir"], "autre_dir": lot["autre_dir"], "created": lot["created"], "episodes": eps, "groupes": gl, "n_ok": n_ok}
+    return {"id": lot["id"], "kind": kind, "base_dir": lot["base_dir"], "autre_dir": lot["autre_dir"], "created": lot["created"], "episodes": eps, "groupes": gl,
+            "n_ok": n_ok, "ecartes": [{"s": x["s"], "e": x["e"], "base": os.path.basename(x["base"])} for x in lot["ecartes"]]}
 
 
 def lot_fabriquer(lid, mode, groupes):
     """Les mêmes cases pour toute la saison : pour chaque épisode comparé avec succès, les pistes de ces groupes ; un travail par épisode."""
     lot, gs = _lot(lid), set(groupes or [])
+    kind = lot["kind"]
     faits, sautes = [], []
     for x in reversed(lot["paires"]):
-        an = core.sql("SELECT id,status,verdict,result FROM dv_jobs WHERE kind='atelier' AND mode='analyse' AND base=? AND src=? ORDER BY id DESC LIMIT 1", (x["base"], x["autre"]), one=True)
+        an = core.sql("SELECT id,status,verdict,result FROM dv_jobs WHERE kind=? AND mode='analyse' AND base=? AND src=? ORDER BY id DESC LIMIT 1", (kind, x["base"], x["autre"]), one=True)
         nom = f"S{x['s']:02d}E{x['e']:02d}" if x["s"] else f"E{x['e']:02d}"
-        if not an or an["status"] != "done" or an["verdict"] != "ATELIER_OK":
-            sautes.append(nom + " : pas comparé avec succès")
+        if not an or an["status"] != "done" or an["verdict"] != ("HYBRIDE_OK" if kind == "hybrid" else "ATELIER_OK"):
+            sautes.append(nom + (" : analyse pas réussie (voir « À faire »)" if kind == "hybrid" else " : pas comparé avec succès"))
             continue
-        if core.sql("SELECT 1 FROM dv_jobs WHERE kind='atelier' AND mode!='analyse' AND base=? AND src=? AND status IN ('queued','running')", (x["base"], x["autre"]), one=True):
+        if core.sql("SELECT 1 FROM dv_jobs WHERE kind=? AND mode!='analyse' AND base=? AND src=? AND status IN ('queued','running')", (kind, x["base"], x["autre"]), one=True):
             sautes.append(nom + " : déjà en fabrication")
             continue
         p = json.loads(an["result"] or "{}").get("pistes") or {}
+        if kind == "hybrid" and not p:              # pistes pas comparées : la couche seule, pistes de la saison gardée
+            if ajouter("hybrid", x["base"], x["autre"], mode=mode, front=True, opts={"lot": lot["id"]}):
+                faits.append(nom)
+            else:
+                sautes.append(nom + " : déjà fait ou déjà en file")
+            continue
         ib = [t_["id"] for t_ in p.get("base", []) if "base:" + atelier.cle_groupe(t_) in gs]
         ia = [t_["id"] for t_ in p.get("autre", []) if "autre:" + atelier.cle_groupe(t_) in gs and not t_.get("bloque")]
         audio = any(t_["type"] == "audio" for t_ in p.get("base", []) if t_["id"] in ib) or any(t_["type"] == "audio" for t_ in p.get("autre", []) if t_["id"] in ia)
         if not audio:
             sautes.append(nom + " : aucune piste audio parmi les cases cochées")
             continue
-        ajouter("atelier", x["base"], x["autre"], mode=mode, force=True, front=True, opts={"analyse": an["id"], "lot": lot["id"], "pistes": {"base": ib, "autre": {"ids": ia}}})
+        o_ = {"analyse": an["id"], "lot": lot["id"], "pistes": {"base": ib, "autre": {"ids": ia}}}
+        if kind == "hybrid":
+            if not ajouter("hybrid", x["base"], x["autre"], mode=mode, front=True, opts=o_):
+                sautes.append(nom + " : déjà fait ou déjà en file")
+                continue
+        else:
+            ajouter("atelier", x["base"], x["autre"], mode=mode, force=True, front=True, opts=o_)
         faits.append(nom)
     return {"ajoutes": len(faits), "sautes": list(reversed(sautes))}
 
 
-def lots_recents(n=10):
+def lots_recents(n=10, kind="atelier"):
     out = []
-    for r in core.sql("SELECT id, base_dir, autre_dir, created, paires FROM atelier_lots ORDER BY id DESC LIMIT ?", (n,)):
+    for r in core.sql("SELECT id, base_dir, autre_dir, created, paires FROM atelier_lots WHERE COALESCE(kind,'atelier')=? ORDER BY id DESC LIMIT ?", (kind, n)):
         out.append({"id": r["id"], "base": os.path.basename(r["base_dir"]), "autre": os.path.basename(r["autre_dir"]), "created": r["created"],
                     "n": len(json.loads(r["paires"] or "[]")), "serie": os.path.basename(os.path.dirname(r["base_dir"])) if os.path.basename(r["base_dir"]).lower().startswith(("s", "saison", "season")) else os.path.basename(r["base_dir"])})
     return out
@@ -2999,15 +3322,24 @@ def _atelier(job):
     res = {"base": {k: v for k, v in sb.items() if k != "info"}, "source": {k: v for k, v in ss.items() if k != "info"}, "controles": []}
     c = lambda nom, etat, texte: res["controles"].append({"nom": nom, "etat": etat, "texte": texte})
     if not fab:
-        db_ = mesurer(base, sb, rpu=False, libelle="Fichier gardé (1/2) : je relis l'image pour repérer chaque changement de plan", p0=3, p1=44)
-        ds_ = mesurer(src, ss, rpu=False, libelle="Autre fichier (2/2) : je relis l'image pour la caler sur la tienne", p0=44, p1=85)
-        _zone(85, 100)
-        _etape("Synchro : je cale les changements de plan des deux images")
-        tb, ts = lire_stats(db_), lire_stats(ds_)
-        a = aligner(coupes(ts[3]), coupes(tb[3]), len(ts[0]), len(tb[0]))
-        res.update(synchro=a, cache_base=str(db_), cache_src=str(ds_))
-        segs = a.get("segments") if a.get("verdict") not in ("INCOMPATIBLE", "INCERTAIN") else []
-        cmp_ = comparer_pistes(base, sb, src, ss, segs)
+        # 08/12 (demande de l'utilisateur) : plus de relecture complète des deux images. Durées trop différentes : refus immédiat ;
+        # sinon calage au son sur trois passages, puis chaque piste affinée au son (comparer_pistes)
+        ecart = abs((sb.get("dur") or 0) - (ss.get("dur") or 0))
+        mn = lambda x: f"{(x.get('dur') or 0) / 60:.0f} min"
+        if ecart > 60:
+            c("Durées", "bad", f"Ton fichier dure {mn(sb)}, l'autre {mn(ss)} : {ecart / 60:.0f} min d'écart.")
+            return "ATELIER_REFUS", (f"Montages différents ({mn(sb)} contre {mn(ss)}, {ecart / 60:.0f} min d'écart, par exemple une version longue) : "
+                                     "une piste ne peut passer d'un fichier à l'autre que d'un bloc, il faudrait la recouper scène par scène. "
+                                     "Pistes de l'autre fichier non proposées."), res
+        _etape("Calage des deux fichiers au son (trois passages du film)", 10)
+        pb0, pa0 = atelier.pistes(base), atelier.pistes(src)
+        ref = atelier.paire_reference(pb0, pa0)
+        if not ref:
+            return "ATELIER_REFUS", "Un des deux fichiers n'a aucune piste audio.", res
+        a = atelier.calage_son(base, ref[0], sb.get("dur") or 0, src, ref[1], ss.get("dur") or 0)
+        res["synchro_son"] = a
+        _zone(40, 100)
+        cmp_ = comparer_pistes(base, sb, src, ss, [], son=a)
         res["pistes"] = cmp_
         c("Synchro", "ok" if cmp_["sync"]["ok"] else "bad", cmp_["sync"]["phrase"] or a.get("phrase", ""))
         mieux = [x for x in cmp_["autre"] if x.get("mieux") and not x.get("bloque")]
@@ -3283,6 +3615,9 @@ def _hybrid(job):
     _etape("Lecture des informations", 1)
     sb, ss = sonde(base), sonde(src)
     res = {"base": {k: v for k, v in sb.items() if k != "info"}, "source": {k: v for k, v in ss.items() if k != "info"}, "controles": []}
+    p5 = ss.get("dv") == 5 and ss.get("codec") == "hevc"
+    if p5:
+        ss = dict(ss, p5_en_81=True)                      # couche extraite et convertie en 8.1 (05/12, Spider-Noir N&B)
     ctl = res["controles"]
 
     def c(nom, etat, texte):
@@ -3290,13 +3625,15 @@ def _hybrid(job):
     refus = False
     if not ss.get("dv"):
         c("Couche Dolby Vision", "bad", "Le fichier source n'a pas de couche Dolby Vision."); refus = True
-    elif ss["dv"] == 5 or (ss["dv"] == 10 and ss.get("dv_compat") in (0, None)):
+    elif (ss["dv"] == 5 and not p5) or (ss["dv"] == 10 and ss.get("dv_compat") in (0, None)):
         c("Couche Dolby Vision", "bad", f"Profil {ss['dv']} : ses couleurs (IPT) ne sont pas compatibles avec une image HDR10. Hybride impossible."); refus = True
     elif ss.get("dv_compat") in (2, 4):
         c("Couche Dolby Vision", "bad", f"Profil {ss['dv']}.{ss['dv_compat']} : prévu pour une image {'SDR' if ss['dv_compat'] == 2 else 'HLG'}, pas pour du HDR10."); refus = True
     else:
         txt = {7: "Profil 7 (Blu-ray complet) : converti en 8.1, la couche d'amélioration FEL/MEL est abandonnée (sans effet sur la Shield).",
-               8: "Profil 8.1 : utilisable directement.", 10: "Profil 10.1 (AV1) : la couche est récupérée et convertie en 8.1."}.get(ss["dv"], f"Profil {ss['dv']}")
+               8: "Profil 8.1 : utilisable directement.",
+               5: "Profil 5 : la couche est convertie en 8.1 (dovi_tool, mode 3). L'image de la source, en couleurs Dolby (IPT), ne sert qu'à caler les plans.",
+               10: "Profil 10.1 (AV1) : la couche est récupérée et convertie en 8.1."}.get(ss["dv"], f"Profil {ss['dv']}")
         c("Couche Dolby Vision", "ok", txt)
     if sb["codec"] != "hevc":
         c("Fichier de base", "bad", f"La base est en {sb['codec']} : une couche Dolby Vision ne peut être injectée que dans du HEVC."); refus = True
@@ -3431,10 +3768,25 @@ def _hybrid(job):
         c("Synchro", "ok", t)
     inspecter_paire(base, sb, src, ss, nib, nis, len(tb[0]), len(ts[0]), a, res, c)
     _zone(ST["pct"], (ST["pct"] + 100) / 2 if not fab else ST["pct"] + 1)
-    _etape("Couleurs : je compare 40 images alignées des deux films, sur l'image utile (sans bandes noires)")
-    col = comparer_couleurs_images(base, sb, z, src, ss, zs, carte) or comparer_couleurs(ts, tb, carte, zs, z)
-    res["couleurs"] = col
-    c("Couleurs et luminosité", {"IDENTIQUE": "ok", "PROCHE": "warn", "DIFFERENT": "bad", "INCERTAIN": "warn"}[col["verdict"]], col["phrase"])
+    if p5:
+        # image de la source en couleurs Dolby (IPT) : impossible à comparer à un HDR10. On vérifie à la place que la
+        # luminosité annoncée par la couche suit l'image de la base (test jamais seul juge : sinon réserve, pas refus)
+        _etape("Luminosité : la couche convertie suit-elle l'image de ta base ?")
+        lum = suivi_luminosite(tb[0], ds_ / "rpu.bin", carte)
+        res["couleurs"] = dict(lum, verdict="LUMINOSITE", methode="profil 5")
+        if lum["etat"] == "suit" and abs(lum.get("meilleur", 99)) <= 12:
+            c("Couleurs et luminosité", "ok", "Source en profil 5 : ses couleurs ne se comparent pas à un HDR10. La luminosité annoncée "
+                                              f"par la couche suit bien l'image de ta base (accord {lum['r_meilleur']:.2f}, à {lum['meilleur']:+d} images).")
+        else:
+            c("Couleurs et luminosité", "warn", "Source en profil 5 : ses couleurs ne se comparent pas à un HDR10, et le suivi de la "
+                                                "luminosité ne permet pas de confirmer que la couche va avec ton image"
+              + (f" (meilleur accord à {lum['meilleur']:+d} images)." if lum.get("meilleur") is not None else ".")
+              + " Regarde la copie de test sur la télé avant de la garder.")
+    else:
+        _etape("Couleurs : je compare 40 images alignées des deux films, sur l'image utile (sans bandes noires)")
+        col = comparer_couleurs_images(base, sb, z, src, ss, zs, carte) or comparer_couleurs(ts, tb, carte, zs, z)
+        res["couleurs"] = col
+        c("Couleurs et luminosité", {"IDENTIQUE": "ok", "PROCHE": "warn", "DIFFERENT": "bad", "INCERTAIN": "warn"}[col["verdict"]], col["phrase"])
     l5 = ic.get("l5", "")
     c("Zone active", "ok", f"Base : {z['phrase']}. Zone active de la couche source : {l5 or 'non précisée'} → réglée sur le cadrage de la base.")
     mauvais = [x for x in ctl if x["etat"] == "bad"]
@@ -3443,6 +3795,16 @@ def _hybrid(job):
     phrase = {"HYBRIDE_OK": "Tout correspond : l'hybride peut être fabriqué.",
               "HYBRIDE_ATTENTION": "Hybride possible, mais à vérifier : " + " ".join(x["texte"] for x in reserves),
               "HYBRIDE_REFUS": "Hybride déconseillé : " + " ".join(x["texte"] for x in mauvais)}[verdict]
+    if job["mode"] == "analyse" and verdict != "HYBRIDE_REFUS" and json.loads(job.get("opts") or "{}").get("lot"):
+        try:                                     # saison d'hybrides (05/12) : meilleures pistes, d'un coup pour toute la saison
+            _etape("Pistes : je compare l'audio et les sous-titres des deux versions")
+            segs_ = a.get("segments") if a.get("verdict") not in ("INCOMPATIBLE", "INCERTAIN", None) else []
+            cmp_ = comparer_pistes(base, sb, src, ss, segs_)
+            res["pistes"] = cmp_
+            PLANCHES.mkdir(parents=True, exist_ok=True)
+            (PLANCHES / f"{job['id']}.pistes.json").write_text(json.dumps(dict(cmp_, tailles=[os.path.getsize(base), os.path.getsize(src)])))
+        except Exception as e:  # noqa: BLE001
+            res["pistes_erreur"] = "pistes non comparées (" + str(e)[:120] + ") : celles de ta saison seront gardées"
     if job["mode"] not in ("test", "replace"):
         return verdict, phrase, res
     if verdict == "HYBRIDE_REFUS" and not job["force"]:
@@ -3626,7 +3988,8 @@ def run(job):
 def boucle():
     while True:
         try:
-            rows = core.sql("SELECT * FROM dv_jobs WHERE status='queued' ORDER BY prio DESC, id LIMIT 300")
+            rows = core.sql("SELECT * FROM dv_jobs WHERE status='queued' ORDER BY CASE WHEN kind IN ('atelier','deplacer') THEN 0 ELSE 1 END, "
+                            "prio DESC, id LIMIT 300")
             try:   # réparations de films en vérification des sous-titres coréens (koauto) : on passe aux suivantes
                 tenus = core.HOLD_DV(rows) if getattr(core, "HOLD_DV", None) else set()
             except Exception:  # noqa: BLE001
@@ -3637,13 +4000,15 @@ def boucle():
                 ST["attente"] = f"{len(rows)} réparation(s) en attente de la vérification des sous-titres coréens" if rows else ""
                 time.sleep(3)
                 continue
-            ok, why = core.allowed_now("dv_paused")    # pause du module ; Tempo, plages horaires, Emby, chaleur comme l'encodage
+            leger = r["kind"] in LEGERS
+            ok, why = core.allowed_now("dv_paused", kind="remux" if leger else "encode")    # pause du module ; Tempo (sauf Atelier et déplacements), Emby, chaleur
             if not ok:
                 core.WANT["dv"] = False                 # en pause : l'encodage n'a pas à lui laisser la place
                 ST["attente"] = why
                 time.sleep(5)
                 continue
-            if not core.slot_take("dv"):       # jamais en même temps qu'un encodage : chacun son tour
+            sans_place = leger and r["mode"] == "analyse"        # analyse de l'Atelier : quelques extraits de son, à côté d'un encodage
+            if not sans_place and not core.slot_take("dv"):       # jamais en même temps qu'un encodage : chacun son tour
                 ST["attente"] = "un encodage est en cours : le contrôle passe juste après"
                 time.sleep(3)
                 continue
@@ -3651,7 +4016,8 @@ def boucle():
             try:
                 run(dict(r))
             finally:
-                core.slot_free("dv")
+                if not sans_place:
+                    core.slot_free("dv")
         except Exception:  # noqa: BLE001
             time.sleep(10)
 
