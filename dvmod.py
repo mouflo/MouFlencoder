@@ -49,6 +49,10 @@ TF = TY + W * (H // 2) * 2
 FY = struct.Struct(f"<{W * H}H")
 FUV = struct.Struct(f"<{W * (H // 2)}H")
 FIGE_MIN = 35               # minutes sans aucun avancement (hors pause, Tempo, chaleur) : travail arrêté comme bloqué (au-dessus des délais internes, 30 min au plus)
+# code PQ 10 bits (plage limitée) passé en 16 bits (x64) -> nits x 6,5535 (courbe PQ, SMPTE ST 2084), pour lutyuv (21/12)
+_PQN = "clip((val/64-64)/876\\,0\\,1)"
+_PQP = f"pow({_PQN}\\,1/78.84375)"
+PQ_NITS = f"65535*pow(max({_PQP}-0.8359375\\,0)/(18.8515625-18.6875*{_PQP})\\,1/0.1593017578125)"
 VERSION_MESURE = 2          # change si la façon de mesurer change : le cache est alors refait
 
 ST = {"job": None, "step": "", "pct": 0.0, "cancel": False, "procs": [], "blocked": "", "attente": "", "etapes": [], "pre": None, "fige": ""}
@@ -512,7 +516,28 @@ def detail(jid):
     d["label"], d["tone"] = LIBELLES.get(d["verdict"] or "", ("", "mute"))
     if d["kind"] in ("check", "fix") and d["status"] == "done":
         d["gene"] = gene(d["verdict"], d["result"].get("synchro"))
+    try:                                                     # 21/12 : graphiques (couche livrée, sinon couche mesurée encore en cache)
+        res, g = d["result"], []
+        livres = (res.get("verification") or {}).get("graphs") or []
+        if livres:
+            g = [{"nom": n, "titre": titre_graphe(n), "livre": True} for n in livres]
+        elif d["status"] == "done" and res.get("cache"):
+            cache_ok = (Path(res["cache"]) / "rpu.bin").exists()
+            for n in graphes_possibles(res.get("couche"), res["cache"]):
+                if cache_ok or (PLANCHES / f"{jid}-g-{n}.png").exists():
+                    g.append({"nom": n, "titre": titre_graphe(n)})
+            if not g and res.get("couche"):
+                d["graphs_perdus"] = True                    # cache nettoyé (10 jours) : il faut recontrôler
+        d["graphs"] = g
+        d["lum"] = (PLANCHES / f"{jid}-lum.json").exists()
+    except Exception:  # noqa: BLE001
+        d["graphs"] = []
     return d
+
+
+def lumiere_courbe(jid):
+    f = PLANCHES / f"{int(jid)}-lum.json"
+    return json.loads(f.read_text()) if f.exists() else None
 
 
 def bibliotheque():
@@ -1013,7 +1038,7 @@ def rpu_par_image(path, out):
     return n
 
 
-def mesurer(path, s, rpu=False, libelle="", p0=0.0, p1=100.0, cpu=False):
+def mesurer(path, s, rpu=False, libelle="", p0=0.0, p1=100.0, cpu=False, lum=True):
     """Une lecture du fichier : petites images 64x36 -> par image Y, U, V moyens et saut avec l'image d'avant (statistiques),
     et, si rpu, la couche DV (HEVC : copie du flux vers dovi_tool ; AV1 : passage par un petit encodage x265 qui garde la couche).
     Résultat mis en cache (chemin, taille, date) : une analyse puis une fabrication ne relisent pas deux fois le film."""
@@ -1032,6 +1057,7 @@ def mesurer(path, s, rpu=False, libelle="", p0=0.0, p1=100.0, cpu=False):
     if rpu and s["codec"] not in ("hevc", "av1"):
         raise RuntimeError(f"couche Dolby Vision illisible dans un flux {s['codec']}")
     pre = ["-hwaccel", "vaapi", "-hwaccel_output_format", "vaapi"] if hw else []
+    lum_pas = 0
     if av1_rpu:
         petit = "scale_vaapi=w=256:h=108:format=p010,hwdownload,format=p010le" if hw else "scale=256:108,format=p010le"
         filt = ["-filter_complex", f"[0:v:0]{petit},split=2[a][b];[b]scale={W}:{H}[b2]",
@@ -1040,6 +1066,15 @@ def mesurer(path, s, rpu=False, libelle="", p0=0.0, p1=100.0, cpu=False):
     else:
         vf = f"scale_vaapi=w={W}:h={H}:format=p010,hwdownload,format=p010le" if hw else f"scale={W}:{H},format=p010le"
         filt = ["-map", "0:v:0", "-vf", vf, "-fps_mode", "passthrough", "-f", "rawvideo", "-"]
+        if lum and s.get("transfer") == "smpte2084" and not (d / "lum.bin").exists():
+            # 21/12 : lumière réelle de l'image (nits), une image par seconde, dans la même lecture (rien de plus lu sur le NAS)
+            pas = max(1, round(dv._frac(s["fps"]) or 24))
+            grand = "scale_vaapi=w=1920:h=1080:format=p010,hwdownload,format=p010le" if hw else "scale=1920:1080"
+            filt = ["-filter_complex", f"[0:v:0]split=2[m][k];[m]{vf}[o];[k]select=not(mod(n\\,{pas})),{grand},format=yuv420p16le,"
+                    f"lutyuv=y={PQ_NITS},signalstats,metadata=print:file={d / 'lum.txt'},nullsink",
+                    "-map", "[o]", "-fps_mode", "passthrough", "-f", "rawvideo", "-"]
+            (d / "lum.txt").unlink(missing_ok=True)
+            lum_pas = pas
     cmd = NICE + ["ffmpeg", "-v", "error", "-nostdin", "-y"] + pre + ["-i", str(path)] + filt
     th, err_rpu = None, []
     if rpu and not av1_rpu and not fr.exists():                 # déjà extraite par extraire_couche() : pas deux fois
@@ -1084,6 +1119,11 @@ def mesurer(path, s, rpu=False, libelle="", p0=0.0, p1=100.0, cpu=False):
     ST["procs"].clear()
     if ST["cancel"]:
         raise Annule("annulé")
+    if lum_pas and (proc.returncode or not ys):              # la mesure de lumière ne doit jamais coûter le contrôle : on relit sans elle
+        (d / "lum.txt").unlink(missing_ok=True)
+        Path(str(fr) + ".part").unlink(missing_ok=True)
+        ST["pct"] = p0
+        return mesurer(path, s, rpu, libelle, p0, p1, cpu=cpu, lum=False)
     if not ys:
         if hw:                                               # décodage GPU refusé : on refait au processeur
             Path(str(fr) + ".part").unlink(missing_ok=True)
@@ -1120,6 +1160,11 @@ def mesurer(path, s, rpu=False, libelle="", p0=0.0, p1=100.0, cpu=False):
         f.write(struct.pack("<I", len(ys)))
         for a in (ys, us, vs, ds):
             a.tofile(f)
+    if lum_pas:
+        try:
+            lumiere_ecrire(d, lum_pas, len(ys))
+        except Exception:  # noqa: BLE001
+            pass
     return d
 
 
@@ -1132,6 +1177,198 @@ def lire_stats(d):
             a.fromfile(f, n)
             out.append(a)
     return out
+
+
+# ---------------------------------------------------------------- lumière et réglages HDR (21/12)
+def lumiere_ecrire(d, pas, n_video):
+    """lum.txt (signalstats d'une image sur `pas`, valeurs en nits x 6,5535) -> lum.bin : pas, puis pic et moyenne (nits) de chaque image mesurée."""
+    pic, moy = array.array("f"), array.array("f")
+    cur = {}
+    with open(d / "lum.txt") as f:
+        for l in f:
+            if l.startswith("frame:"):
+                if "YMAX" in cur and "YAVG" in cur:
+                    pic.append(cur["YMAX"] / 6.5535)
+                    moy.append(cur["YAVG"] / 6.5535)
+                cur = {}
+            elif "signalstats.YMAX=" in l or "signalstats.YAVG=" in l:
+                k, v = l.strip().split("signalstats.", 1)[1].split("=", 1)
+                cur[k] = float(v)
+    if "YMAX" in cur and "YAVG" in cur:
+        pic.append(cur["YMAX"] / 6.5535)
+        moy.append(cur["YAVG"] / 6.5535)
+    attendu = (n_video + pas - 1) // pas
+    if abs(len(pic) - attendu) > 2:                  # mesure incomplète : on n'en garde rien plutôt qu'un faux pic
+        raise RuntimeError(f"lumière : {len(pic)} images mesurées pour {attendu}")
+    with open(d / "lum.bin", "wb") as f:
+        f.write(struct.pack("<II", pas, len(pic)))
+        pic.tofile(f)
+        moy.tofile(f)
+    (d / "lum.txt").unlink(missing_ok=True)
+
+
+def lumiere_lire(d):
+    try:
+        with open(Path(d) / "lum.bin", "rb") as f:
+            pas, n = struct.unpack("<II", f.read(8))
+            pic, moy = array.array("f"), array.array("f")
+            pic.fromfile(f, n)
+            moy.fromfile(f, n)
+        return pas, pic, moy
+    except (OSError, EOFError, struct.error):
+        return None
+
+
+def lumiere_resume(d, fps, points=1200):
+    """Résumé de la lumière mesurée + courbe réduite pour la page (pic et moyenne les plus hauts de chaque tranche)."""
+    lu = lumiere_lire(d)
+    if not lu:
+        return None
+    pas, pic, moy = lu
+    n = len(pic)
+    if not n:
+        return None
+    i_pic = max(range(n), key=pic.__getitem__)
+    i_moy = max(range(n), key=moy.__getitem__)
+    tri = sorted(pic)
+    t = max(1, -(-n // points))
+    courbe = [[round(i * pas / fps, 1), round(max(pic[i:i + t]), 1), round(max(moy[i:i + t]), 1)] for i in range(0, n, t)]
+    return {"pas": pas, "mesures": n, "maxcll": round(pic[i_pic]), "maxcll_t": round(i_pic * pas / fps), "maxfall": round(moy[i_moy]),
+            "maxfall_t": round(i_moy * pas / fps), "p99": round(tri[min(n - 1, int(n * 0.99))]), "mediane": round(tri[n // 2]),
+            "moyenne": round(sum(moy) / n, 1), "courbe": courbe}
+
+
+def _n(x):
+    return "?" if x is None else f"{x:g}" if isinstance(x, (int, float)) and x < 10 else f"{round(x)}"
+
+
+def l6_du_fichier(s):
+    """Le L6 attendu d'après les étiquettes HDR10 du fichier (mastering + MaxCLL/MaxFALL), ou None si le fichier n'en a pas."""
+    if not s.get("mast_max") or s.get("maxcll") is None or s.get("maxfall") is None:
+        return None
+    return {"mast_min": float(s.get("mast_min") or 0.0001), "mast_max": float(s["mast_max"]), "maxcll": float(s["maxcll"]), "maxfall": float(s["maxfall"])}
+
+
+def meme_l6(a, b):
+    return bool(a and b) and abs(a["mast_max"] - b["mast_max"]) <= 1 and abs((a["maxcll"] or 0) - (b["maxcll"] or 0)) <= 1 \
+        and abs((a["maxfall"] or 0) - (b["maxfall"] or 0)) <= 1
+
+
+def l6_editeur(l6):
+    return {"max_display_mastering_luminance": int(round(l6["mast_max"])), "min_display_mastering_luminance": max(1, int(round(l6["mast_min"] * 10000))),
+            "max_content_light_level": int(round(l6["maxcll"] or 0)), "max_frame_average_light_level": int(round(l6["maxfall"] or 0))}
+
+
+def texte_l6(l6):
+    return f"MaxCLL {_n(l6['maxcll'])} / MaxFALL {_n(l6['maxfall'])} nits, écran d'étalonnage {_n(l6['mast_max'])} nits"
+
+
+def texte_trims(ic):
+    t = []
+    if ic.get("l2"):
+        t.append("L2 pour les écrans de " + ", ".join(map(str, ic["l2"])) + " nits")
+    if ic.get("l8"):
+        t.append("L8 pour " + ", ".join(map(str, ic["l8"])) + " nits")
+    return " ; ".join(t)
+
+
+def controles_hdr(ic, s, lum=None):
+    """Contrôles d'information sur les réglages de la couche et la lumière de l'image (ne changent jamais un verdict)."""
+    ctl = []
+    c = lambda nom, etat, texte: ctl.append({"nom": nom, "etat": etat, "texte": texte})
+    if ic and ic.get("cm"):
+        c("Version de la couche", "ok", f"CM v{ic['cm']} : " + ("version récente, avec des réglages fins par type d'écran (L8)."
+                                                             if ic["cm"].startswith("4") else "version classique, la plus courante sur les Blu-ray."))
+    if ic:
+        tr = texte_trims(ic)
+        c("Réglages par écran (trims)", "ok" if tr else "mute",
+          f"{tr} : la télé choisit celui qui correspond à sa luminosité, comme l'a voulu l'étalonneur." if tr else
+          "Aucun : la télé adapte l'image toute seule (courant pour les WEB-DL et les couches générées).")
+        l6, f6 = ic.get("l6v"), l6_du_fichier(s)
+        if not l6:
+            c("L6 face au HDR10", "mute", "La couche n'a pas de L6 fixe" + (" (il change selon les scènes)." if "variable" in (ic.get("l6") or "") else "."))
+        elif not f6:
+            c("L6 face au HDR10", "mute", f"L6 de la couche : {texte_l6(l6)}. Le fichier n'a pas d'étiquettes MaxCLL/MaxFALL HDR10 : rien à comparer.")
+        elif meme_l6(l6, f6):
+            c("L6 face au HDR10", "ok", f"Identique aux étiquettes HDR10 du fichier ({texte_l6(l6)}).")
+        else:
+            c("L6 face au HDR10", "warn", f"Le L6 de la couche ({texte_l6(l6)}) n'est pas celui du HDR10 du fichier ({texte_l6(f6)}). "
+              "Sans danger pour l'image ; certaines télés s'en servent pour adapter la luminosité. Signe fréquent d'une couche venue d'une "
+              "autre version : un hybride MouFlencoder l'aligne sur le HDR10.")
+    if lum:
+        f = s.get("maxcll")
+        h1, h2 = (fmt_hm(lum[k]).replace(" ", "\u00a0") for k in ("maxcll_t", "maxfall_t"))
+        base = (f"Mesuré sur une image par seconde : pic {lum['maxcll']} nits (à {h1}), image la plus lumineuse en moyenne "
+                f"{lum['maxfall']} nits (à {h2}), 99 % des images sous {lum['p99']} nits.")
+        if not f:
+            c("Lumière réelle de l'image", "mute", base + " Le fichier n'annonce pas de MaxCLL : rien à comparer.")
+        elif lum["maxcll"] > f * 1.15 + 10:
+            c("Lumière réelle de l'image", "warn", base + f" C'est plus que le MaxCLL annoncé par le fichier ({f} nits). Courant sur les disques et sans "
+              "danger pour la couche Dolby Vision ; seule une télé qui se fie au MaxCLL (HDR10 seul) peut écraser les passages les plus lumineux.")
+        else:
+            c("Lumière réelle de l'image", "ok", base + f" Cohérent avec le MaxCLL annoncé ({f} nits).")
+    return ctl
+
+
+def controles_hdr_fabrique(ic, attendu):
+    """Problèmes de réglages dans la couche d'un fichier fabriqué (liste vide = conforme)."""
+    pb = []
+    if attendu.get("cm") and ic.get("cm") != attendu["cm"]:
+        pb.append(f"version de la couche changée (CM v{ic.get('cm')} au lieu de v{attendu['cm']})")
+    for k, nom in (("l2", "L2"), ("l8", "L8")):
+        if (ic.get(k) or []) != (attendu.get(k) or []):
+            pb.append(f"trims {nom} perdus ou changés ({ic.get(k) or 'aucun'} au lieu de {attendu.get(k) or 'aucun'})")
+    if attendu.get("l6v") and not meme_l6(ic.get("l6v"), attendu["l6v"]):
+        pb.append(f"L6 inattendu ({texte_l6(ic['l6v']) if ic.get('l6v') else 'absent'} au lieu de {texte_l6(attendu['l6v'])})")
+    return pb
+
+
+GRAPHES = {"l1": "Luminosité de la couche, image par image (L1)", "h10": "HDR10+ (réglages dynamiques)"}
+
+
+def graphes_possibles(ic, d=None):
+    l = ["l1"] + [f"l2-{t}" for t in (ic or {}).get("l2") or [] if t in (100, 300, 600, 1000, 2000, 4000)]
+    if d and (Path(d) / "hdr10plus.json").exists():
+        l.append("h10")
+    return l
+
+
+def titre_graphe(nom):
+    return GRAPHES.get(nom) or (f"Trims pour un écran de {nom[3:]} nits (L2)" if nom.startswith("l2-") else nom)
+
+
+def tracer(nom, rpu, h10, titre, out):
+    """Graphique de dovi_tool / hdr10plus_tool (environ 1 s). Renvoie le chemin du PNG ou None."""
+    out = Path(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    if nom == "h10":
+        if not h10 or not Path(h10).exists():
+            return None
+        cmd = [HDR10P, "plot", "-i", str(h10), "-t", titre, "-o", str(out)]
+    else:
+        if not rpu or not Path(rpu).exists():
+            return None
+        cmd = [DOVI, "plot", "-i", str(rpu), "-t", titre, "-o", str(out)]
+        if nom.startswith("l2-"):
+            cmd += ["-p", "l2", "--target-nits", nom[3:]]
+    r = subprocess.run(NICE + cmd, capture_output=True, timeout=300)
+    return out if r.returncode == 0 and out.exists() else None
+
+
+def graphe(jid, nom):
+    """PNG d'un graphique d'un travail : déjà fait, sinon tracé depuis le cache des mesures (s'il n'a pas été nettoyé)."""
+    if not re.fullmatch(r"l1|h10|l2-\d{3,4}", nom or ""):
+        return None
+    f = PLANCHES / f"{int(jid)}-g-{nom}.png"
+    if f.exists():
+        return f
+    r = core.sql("SELECT base, result FROM dv_jobs WHERE id=?", (int(jid),), one=True)
+    if not r:
+        return None
+    d = (json.loads(r["result"] or "{}")).get("cache")
+    if not d:
+        return None
+    return tracer(nom, Path(d) / "rpu.bin", Path(d) / "hdr10plus.json", os.path.basename(r["base"])[:120], f)
 
 
 def info_couche(rpu):
@@ -1150,8 +1387,18 @@ def info_couche(rpu):
         subprocess.run([DOVI, "export", "-i", str(rpu), "-d", "scenes=" + str(sc)], capture_output=True, timeout=600)
     scenes = [int(x) for x in sc.read_text().split() if x.strip().isdigit()] if sc.exists() else []
     l5 = val("L5 offsets")
+    nb = lambda k, txt: (lambda m: float(m.group(1)) if m else None)(re.search(k + r":\s*([\d.]+)", txt or ""))
+    l6t, l1t = val("L6 metadata"), val("RPU content light level (L1)")
+    m6 = re.search(r"([\d.]+)/([\d.]+) nits", l6t)
+    trims = lambda k: [int(x) for x in re.findall(r"(\d+) nits", val(k))]
+    cm = re.search(r"CM v([\d.]+)", val("DM version"))
     return {"frames": int(val("Frames") or 0), "profile": val("Profile"), "dm": val("DM version"), "shots": len(scenes), "mastering": val("RPU mastering display"),
-            "l6": val("L6 metadata"), "l5": l5, "scenes": scenes}
+            "l6": val("L6 metadata"), "l5": l5, "scenes": scenes,
+            # 21/12 : réglages de la couche lus un par un (version CM, trims, L6, lumière annoncée par le L1)
+            "cm": cm.group(1) if cm else "", "l2": trims("L2 trims"), "l8": trims("L8 trims"),
+            "l6v": {"mast_min": float(m6.group(1)), "mast_max": float(m6.group(2)), "maxcll": nb("MaxCLL", l6t), "maxfall": nb("MaxFALL", l6t)}
+            if m6 else None,
+            "l1v": {"maxcll": nb("MaxCLL", l1t), "maxfall": nb("MaxFALL", l1t)} if l1t else None}
 
 
 def nature_couche(rpu, ic):
@@ -1620,8 +1867,8 @@ def nals(rpu):
     return [p for p in parts if p]
 
 
-def couche_recalee(rpu_in, carte, out, zone=None):
-    """Couche reconstruite image par image selon la carte, repères de plan corrigés, zone active réglée."""
+def couche_recalee(rpu_in, carte, out, zone=None, l6=None):
+    """Couche reconstruite image par image selon la carte, repères de plan corrigés, zone active réglée ; l6 : L6 réécrit (hybride, 21/12)."""
     src = nals(rpu_in)
     n_r = len(src)
     if max(carte) >= n_r:
@@ -1653,6 +1900,8 @@ def couche_recalee(rpu_in, carte, out, zone=None):
     cfg = {}
     if edits:
         cfg["scene_cuts"] = edits
+    if l6:
+        cfg["level6"] = l6_editeur(l6)
     if zone is not None and zone.get("mesure"):
         cfg["active_area"] = {"crop": False, "presets": [{"id": 0, "left": zone["left"], "right": zone["right"], "top": zone["top"], "bottom": zone["bottom"]}], "edits": {"all": 0}}
     if cfg:
@@ -2053,7 +2302,8 @@ def generique_apres_recalage(a, g):
             "plans": sum(x.get("plans", 0) for x in hors)}
 
 
-def verifier(sortie, base, s_base, coupes_base, n_video, pile_attendue, a=0.0, b=100.0, h10_attendu=None, nb_attendu=None, generique=None):
+def verifier(sortie, base, s_base, coupes_base, n_video, pile_attendue, a=0.0, b=100.0, h10_attendu=None, nb_attendu=None, generique=None,
+             reglages=None):
     """Contrôle du fichier fabriqué : même vidéo, même durée, mêmes pistes, et sa couche tombe pile sur les coupes de la base, partout, sans décalage.
     h10_attendu : JSON HDR10+ injecté ; le HDR10+ relu dans le fichier doit lui être identique image par image (résultat à part, dans « hdr10p »)."""
     _attendre_feu()
@@ -2092,6 +2342,15 @@ def verifier(sortie, base, s_base, coupes_base, n_video, pile_attendue, a=0.0, b
         ic = info_couche(d / "rpu.bin")
         if ic["frames"] != n_video:
             pb.append(f"la couche a {ic['frames']} images pour {n_video} images de vidéo")
+        if reglages:                                     # 21/12 : version CM, trims et L6 tels qu'attendus
+            pb_r = controles_hdr_fabrique(ic, reglages)
+            pb += pb_r
+            reg = {"ok": not pb_r, "texte": "; ".join(pb_r) if pb_r else
+                   ("Réglages de la couche conservés : CM v" + (ic.get("cm") or "?") + (", " + texte_trims(ic) if texte_trims(ic) else ", sans trims")
+                    + (", L6 " + texte_l6(ic["l6v"]) if ic.get("l6v") else "") + ".")}
+        jid = (ST.get("job") or {}).get("id")
+        if jid:                                          # graphiques de la couche livrée (sa couche n'est gardée nulle part ailleurs)
+            graphs = [g for g in graphes_possibles(ic) if tracer(g, d / "rpu.bin", None, os.path.basename(sortie)[:120], PLANCHES / f"{jid}-g-{g}.png")]
         a = aligner(ic["scenes"], coupes_base, ic["frames"], n_video)
         gt = generique_apres_recalage(a, generique) if a["verdict"] != "OK" else None
         if gt:      # 09/12 : seul reste le passage de générique déjà écarté au contrôle
@@ -2117,7 +2376,8 @@ def verifier(sortie, base, s_base, coupes_base, n_video, pile_attendue, a=0.0, b
                                  else f"HDR10+ relu : {n2} images pour {n_video}, {dif} image(s) différente(s) de ce qui a été injecté")}
     finally:
         shutil.rmtree(d, ignore_errors=True)
-    return {"ok": not pb, "problemes": pb, "synchro": a if "a" in locals() else None, "taille": s_out["size"], "hdr10p": locals().get("h10")}
+    return {"ok": not pb, "problemes": pb, "synchro": a if "a" in locals() else None, "taille": s_out["size"], "hdr10p": locals().get("h10"),
+            "reglages": locals().get("reg"), "graphs": locals().get("graphs")}
 
 
 def harmoniser(base, sortie, work, n_video, a, b, dv_attendu=True):
@@ -2887,6 +3147,16 @@ def _check(job, fin=92):
         if js:
             v, ph, r2 = decider(d, s, scenes_hdr10plus(js), path=base)
     res.update(r2)
+    try:                                                                         # 21/12 : réglages HDR et lumière réelle (pour information)
+        lum = lumiere_resume(d, dv._frac(s.get("fps") or "24000/1001") or 23.976)
+        if lum:
+            res["lumiere"] = {k: x for k, x in lum.items() if k != "courbe"}
+            if job.get("id"):
+                PLANCHES.mkdir(parents=True, exist_ok=True)
+                (PLANCHES / f"{job['id']}-lum.json").write_text(json.dumps(lum["courbe"]))
+        res["hdr"] = controles_hdr(info_couche(d / "rpu.bin"), s, lum)
+    except Exception:  # noqa: BLE001
+        pass
     if v not in ("OK", "GENEREE") and job.get("id"):                                # preuve à l'œil : 3 repères de la couche et 3 vraies coupes
         try:
             _etape("Planche d'images : repères de la couche et vraies coupes", fin + 4)
@@ -2963,8 +3233,9 @@ def _fix(job):
         vid = preparer_video(base, s, rpu2, work, q(0.04), q(0.45))
         sortie, harmo = finir(base, s, vid, ["--no-video", str(base)], work, q(0.45), q(0.72))     # une seule écriture (03/12)
         res["harmonisation"] = harmo
+        ic0 = info_couche(d / "rpu.bin")
         ver = verifier(sortie, base, s, coupes(stats[3]), len(stats[0]), a["pile"], q(0.72), q(0.88), nb_attendu=-1,   # le fichier livré lui-même
-                       generique=res.get("decale_sauf_generique"))
+                       generique=res.get("decale_sauf_generique"), reglages={k: ic0.get(k) for k in ("cm", "l2", "l8", "l6v")})
         res["verification"] = ver
         if not ver["ok"]:
             return "INCERTAIN", "Fichier fabriqué mais refusé au contrôle, l'original n'est pas touché : " + " ; ".join(ver["problemes"]), res
@@ -3733,6 +4004,18 @@ def _hybrid(job):
             else:
                 d_ = "; ".join(cmp_["differences"]) or "réglages différents"
                 c("Intérêt de l'hybride", "ok", f"Couche différente de la tienne ({(cmp_['recouvrement'] or 0) * 100:.0f} % des réglages en commun) : {d_}.")
+        try:                                             # 21/12 : réglages de la couche de la source et L6 face au HDR10 de la base
+            f6, tr = l6_du_fichier(sb), texte_trims(ics)
+            c("Réglages de la couche", "ok", f"CM v{ics.get('cm') or '?'}, " + (tr if tr else "sans trims (la télé adapte seule)")
+              + " : conservés tels quels dans l'hybride.")
+            if f6 and ics.get("l6v") and not meme_l6(ics["l6v"], f6):
+                c("L6 face au HDR10", "ok", f"Le L6 de la couche ({texte_l6(ics['l6v'])}) sera aligné sur le HDR10 de ta base ({texte_l6(f6)}).")
+            elif f6:
+                c("L6 face au HDR10", "ok", f"Le L6 de la couche est déjà celui du HDR10 de ta base ({texte_l6(f6)}).")
+            else:
+                c("L6 face au HDR10", "mute", "Ta base n'a pas d'étiquettes MaxCLL/MaxFALL HDR10 : le L6 de la source est gardé.")
+        except Exception:  # noqa: BLE001
+            pass
         ST["pre"]["phrase"] = "Hybride utile sur le papier. Reste à vérifier la synchro image par image et les couleurs (relecture complète des deux films)."
     _zone(zc[1], zc[1])
     p0b, p1b, p1s = (6, 24, 44) if fab else (10, 50, 90)
@@ -3818,7 +4101,10 @@ def _hybrid(job):
         _etapes_fabrication([("Analyse des deux fichiers", 0, p)], p)
         _zone(q(0), q(0.04))
         _etape("Fabrication : couche recalée")
-        rpu2 = couche_recalee(ds_ / "rpu.bin", carte, work / "rpu_hybride.bin", zone=z)
+        ic_src = info_couche(ds_ / "rpu.bin")
+        l6_base = l6_du_fichier(sb) if ic_src.get("l6v") else None     # 21/12 : L6 aligné sur le HDR10 de la base (comme les hybrides des teams)
+        rpu2 = couche_recalee(ds_ / "rpu.bin", carte, work / "rpu_hybride.bin", zone=z, l6=l6_base)
+        reg_att = {"cm": ic_src.get("cm"), "l2": ic_src.get("l2"), "l8": ic_src.get("l8"), "l6v": l6_base or ic_src.get("l6v")}
         pch = _pistes_choisies(json.loads(job.get("opts") or "{}"), base, src)      # Atelier de pistes intégré (03/12) : None = pistes de la base
         nb_att = nb_pistes_attendu(base, pch) if pch else None
         if pch:
@@ -3839,7 +4125,7 @@ def _hybrid(job):
         if note.get("hdr10p"):
             h10j = None
         sortie, harmo = finir(base, sb, vid, pargs, work, q(0.45), q(0.72))      # une seule écriture (03/12)
-        ver = verifier(sortie, base, sb, C, len(tb[0]), a["pile"], q(0.72), q(0.88), h10_attendu=h10j, nb_attendu=-1)
+        ver = verifier(sortie, base, sb, C, len(tb[0]), a["pile"], q(0.72), q(0.88), h10_attendu=h10j, nb_attendu=-1, reglages=reg_att)
         if ver["ok"] and h10j and not (ver.get("hdr10p") or {}).get("ok"):
             # le HDR10+ ne doit jamais coûter le Dolby Vision : on refait le fichier sans lui
             note["hdr10p"] = "refusé à la vérification (" + ver["hdr10p"]["texte"] + ")"
@@ -3847,7 +4133,7 @@ def _hybrid(job):
             Path(sortie).unlink(missing_ok=True)
             vid = preparer_video(base, sb, rpu2, work, q(0.06), q(0.45))
             sortie, harmo = finir(base, sb, vid, pargs, work, q(0.45), q(0.72))
-            ver = verifier(sortie, base, sb, C, len(tb[0]), a["pile"], q(0.72), q(0.88), nb_attendu=-1)
+            ver = verifier(sortie, base, sb, C, len(tb[0]), a["pile"], q(0.72), q(0.88), nb_attendu=-1, reglages=reg_att)
         res["verification"] = ver
         if not ver["ok"]:
             return "HYBRIDE_REFUS", "Fichier fabriqué mais refusé au contrôle, rien n'est remplacé : " + " ; ".join(ver["problemes"]), res

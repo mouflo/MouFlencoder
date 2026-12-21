@@ -266,4 +266,18 @@ En PQ, 64 % du code donne environ 350 nits. Si la télé ramène le blanc de ré
 
 ---
 
+## 12. Réglages de la couche et lumière réelle de l'image (1.56)
+
+Le contrôle de synchro dit si la couche tombe au bon moment. Ces contrôles d'information disent **ce qu'elle contient**, et si elle s'accorde avec l'image. Ils ne changent jamais un verdict.
+
+- **Version de la couche** : CM v2.9 (classique) ou CM v4.0 (réglages fins L8), lue dans `dovi_tool info -s`.
+- **Trims** : réglages prévus par l'étalonneur pour les écrans de 100, 600, 1000 nits… (L2, et L8 en CM v4.0). Sans trims, la télé adapte l'image seule ; c'est courant pour les WEB-DL et les couches générées.
+- **L6 face au HDR10** : le L6 de la couche (écran d'étalonnage, MaxCLL, MaxFALL) comparé aux étiquettes HDR10 du fichier. Un écart est sans danger pour l'image, mais c'est souvent le signe d'une couche venue d'une autre version.
+- **Lumière réelle de l'image** : pendant la relecture du contrôle (aucune lecture de plus sur le NAS), une image par seconde est aussi réduite en 1920×1080, sa luminance passée de PQ en nits (`lutyuv`), puis mesurée (`signalstats`) : pic et moyenne de chaque image mesurée. On la compare au MaxCLL annoncé. C'est une **approximation** : luminance Y (pas le maximum de R, G, B), une image par seconde, en 1080p. Si cette mesure échoue, la relecture est refaite sans elle : elle ne peut pas coûter le contrôle.
+- **Graphiques** : `dovi_tool plot` (L1, puis L2 pour chaque trim présent) et `hdr10plus_tool plot`, tracés à la demande depuis la couche en cache (environ 1 s chacun). La courbe de lumière est dessinée dans la page, sur une échelle PQ.
+
+**Hybrides** : le L6 de la couche source est **aligné sur les étiquettes HDR10 de la base** (`dovi_tool editor`, bloc `level6`), comme le font les teams. La vérification du fichier fabriqué contrôle que la version CM et les trims sont ceux de la source, et que le L6 est celui attendu ; sinon le fichier est refusé. Une réparation (couche recalée du même fichier) doit garder version, trims et L6 à l'identique.
+
+---
+
 Le code est dans `dvmod.py` (moteur), `dvroutes.py` (API `/api/dv/*`), `static/dv.js` (interface : À faire, En cours, Terminé, puis les outils Contrôler, Hybride et Pistes) et `hdr_st.py` (sous-titres en HDR).

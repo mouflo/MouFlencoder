@@ -79,6 +79,11 @@
 .dvrep .ctl i{font-style:normal;width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-weight:800;font-size:12px}\
 .dvrep .ctl i.ok{background:var(--gain-soft);color:var(--gain)}.dvrep .ctl i.warn{background:var(--warn-soft);color:var(--warn)}.dvrep .ctl i.bad{background:var(--bad-soft);color:var(--bad)}.dvrep .ctl i.mute{background:var(--raised);color:var(--fg3)}\
 .dvrep .ctl b{display:block}\
+.dvgs{display:grid;gap:6px}.dvg{border:1px solid var(--line);border-radius:10px;padding:8px 12px}.dvg summary{cursor:pointer;font-size:14px}\
+.dvgi img{display:block;width:100%;height:auto;margin-top:8px;border-radius:6px;background:#fff}\
+.dvlum{min-width:0}.lumbox{position:relative;overflow:hidden}.lumbox svg{display:block;touch-action:pan-y}\
+.lumtip{position:absolute;top:4px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px 8px;font-size:12px;pointer-events:none;box-shadow:var(--shadow)}\
+.lumlg{display:flex;gap:14px;flex-wrap:wrap;font-size:12.5px;color:var(--fg2);margin:4px 0 6px}.lumlg i{display:inline-block;width:12px;height:3px;border-radius:2px;margin-right:6px;vertical-align:middle}\
 .dvrep h4{margin:18px 0 8px;font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--fg3)}\
 .dvrep table{width:100%;font-size:13px}\
 .dvrep .dvacts{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px;align-items:center}\
@@ -364,6 +369,7 @@
     if(r.couche){h+='<h4>Couche Dolby Vision</h4><p class="sub" style="margin:0">Profil '+esc(r.couche.profile)+' · '+esc(r.couche.dm||'')+' · '+r.couche.shots+' plans · écran : '+esc(r.couche.mastering||'?')+(r.couche.l5?' · zone active '+esc(r.couche.l5):'')+'</p>'}
     if(d.kind==='atelier'&&d.mode==='analyse'&&d.status==='done'&&r.pistes)h+='<h4>Pistes</h4>'+pistesHtml(r.pistes,d.id);
     if(d.kind==='hybrid'&&d.mode==='analyse'&&d.status==='done'&&(d.verdict==='HYBRIDE_OK'||d.verdict==='HYBRIDE_ATTENTION')&&d.id)h+='<div class="dvpistes" data-hpistes="'+d.id+'"><h4>Pistes audio et sous-titres</h4><p class="sub" style="margin:0"><span class="fzspin"></span> Je compare les pistes des deux fichiers et je vérifie la synchro au son (quelques secondes)…</p></div>';
+    h+=hdrHtml(d,r);
     if(d.id&&(d.kind==='check'||d.kind==='fix')&&d.status==='done'&&r.cache)h+='<div class="dvfrise" data-frise="'+d.id+'" data-v="'+esc(d.verdict||'')+'" data-pl="'+(r.planche?1:0)+'"><h4>Preuve à l\'œil</h4><p class="sub" style="margin:0"><span class="fzspin"></span> Préparation de la frise…</p></div>';
     if(r.fin_images&&d.id){var fe=r.fin_images,fps=((r.base||{}).fps||'').split('/'),fp=fps.length===2?(+fps[0]/+fps[1]):(+fps[0]||23.976);
       var pg=r.passage;h+='<h4>Le passage décalé</h4><p class="sub" style="margin:0 0 8px">Images prises dans le passage décalé, à partir de '+esc(hms(fe.debut,fp))+'. '+(pg?(pg.generique?'<b style="color:var(--gain)">✓ Reconnu comme générique</b> ('+pg.nb_generique+' images sur 4 : texte clair sur fond noir) : pas gênant, un générique a trop peu de changements de plan pour juger la synchro.':'<b>Pas reconnu comme générique</b> ('+pg.nb_generique+' image(s) sur 4) : regarde si ces images montrent de vraies scènes.'):'Si ces images montrent le générique (texte sur fond noir), ce n\'est pas gênant.')+'</p><a href="/api/dv/planche/'+d.id+'?fin=1" target="_blank" rel="noopener" title="Ouvrir en grand"><img src="/api/dv/planche/'+d.id+'?fin=1" alt="Quatre images de la fin du film" style="width:100%;max-width:980px;border-radius:10px;border:1px solid var(--line)" loading="lazy"></a><p class="sub" style="margin:4px 0 0">Toucher l\'image pour l\'ouvrir en grand.</p>'}
@@ -371,9 +377,52 @@
     if(r.harmonisation){var hn=/NON/.test(r.harmonisation);h+='<h4>Pistes audio et sous-titres</h4><p style="margin:0;color:var('+(hn?'--warn':'--gain')+')">'+(hn?'⚠ ':'✓ ')+esc(r.harmonisation.charAt(0).toUpperCase()+r.harmonisation.slice(1))+'</p>'}
     if(r.livraison&&r.livraison.livre){h+='<h4>Résultat</h4><p style="margin:0;word-break:break-all">'+esc(r.livraison.livre)+(r.livraison.corbeille?'<br><span class="sub">Original en Corbeille (restaurable depuis la page Corbeille).</span>':'')+'</p>'}
     h+=actions(d)+'</div>';return h}
+  /* ---------- réglages HDR, lumière réelle et graphiques (21/12) ---------- */
+  function hdrHtml(d,r){var h='',v=r.verification||{};
+    if(r.hdr&&r.hdr.length)h+='<h4>Réglages HDR et lumière</h4><div class="ctl">'+r.hdr.map(function(c){return '<div><i class="'+c.etat+'">'+(ICON[c.etat]||'·')+'</i><div><b>'+esc(c.nom)+'</b>'+esc(c.texte)+'</div></div>'}).join('')+'</div>';
+    if(v.reglages)h+='<h4>Réglages de la couche fabriquée</h4><div class="ctl"><div><i class="'+(v.reglages.ok?'ok':'bad')+'">'+(v.reglages.ok?ICON.ok:ICON.bad)+'</i><div>'+esc(v.reglages.texte)+'</div></div></div>';
+    if(d.lum)h+='<h4>Lumière réelle de l\'image</h4><div class="dvlum" data-lum="'+d.id+'" data-cll="'+esc((r.base||{}).maxcll||'')+'"><p class="sub">Chargement de la courbe…</p></div>';
+    if(d.graphs&&d.graphs.length){h+='<h4>Graphiques'+(d.graphs[0].livre?' de la couche du fichier fabriqué':' de la couche')+'</h4><div class="dvgs">'+d.graphs.map(function(g){
+      return '<details class="dvg" data-g="/api/dv/graphe/'+d.id+'/'+esc(g.nom)+'"><summary>'+esc(g.titre)+'</summary></details>'}).join('')+'</div>'}
+    else if(d.graphs_perdus)h+='<p class="sub" style="margin:12px 0 0">Graphiques de la couche : mesures effacées du cache (après 10 jours). Recontrôle le fichier pour les revoir.</p>';
+    return h}
+  function graphes(){document.querySelectorAll('details.dvg:not([data-fait])').forEach(function(el){el.setAttribute('data-fait','1');
+      el.addEventListener('toggle',function(){if(!el.open||el.querySelector('.dvgi'))return;var u=el.dataset.g,b=document.createElement('div');b.className='dvgi';
+        b.innerHTML='<p class="sub">Tracé du graphique…</p>';el.appendChild(b);var im=new Image();im.alt=el.querySelector('summary').textContent;
+        im.onload=function(){b.innerHTML='';var a=document.createElement('a');a.href=u;a.target='_blank';a.rel='noopener';a.appendChild(im);b.appendChild(a);
+          var t=document.createElement('p');t.className='sub';t.textContent='Toucher l\'image pour l\'ouvrir en grand.';b.appendChild(t)};
+        im.onerror=function(){b.innerHTML='<p class="sub">Graphique indisponible (mesures effacées du cache : recontrôle le fichier).</p>'};im.src=u})});
+    document.querySelectorAll('.dvlum:not([data-fait])').forEach(function(el){el.setAttribute('data-fait','1');
+      api('/api/dv/graphe/'+el.dataset.lum+'/lum').then(function(x){if(!x||!x.courbe){el.innerHTML='<p class="sub">Courbe indisponible.</p>';return}
+        el._c=x.courbe;lumSvg(el)}).catch(function(){el.innerHTML='<p class="sub">Courbe indisponible.</p>'})})}
+  var PQ=function(n){var y=Math.pow(Math.max(n,0)/10000,0.1593017578125);return Math.pow((0.8359375+18.8515625*y)/(1+18.6875*y),78.84375)};
+  function lumSvg(el){var C=el._c,W=Math.max(280,el.clientWidth||600),H=W<500?200:240,L=W<500?40:48,R=10,T=12,B=26,pw=W-L-R,ph=H-T-B;
+    var tmax=C[C.length-1][0]||1,top=1000,mx=0;C.forEach(function(p){if(p[1]>mx)mx=p[1]});[1000,2000,4000,10000].some(function(v){top=v;return mx<=v});
+    var X=function(t){return L+pw*t/tmax},Y=function(n){return T+ph*(1-PQ(n)/PQ(top))};
+    var ln=function(k){return C.map(function(p,i){return (i?'L':'M')+X(p[0]).toFixed(1)+' '+Y(p[k]).toFixed(1)}).join('')};
+    var s='<svg width="'+W+'" height="'+H+'" role="img" aria-label="Lumière mesurée sur l\'image, en nits, au fil du film">';
+    var der=1e9;[0.1,1,10,100,400,1000,2000,4000,10000].filter(function(v){if(v>top||der-Y(v)<14)return false;der=Y(v);return true}).forEach(function(v){var y=Y(v).toFixed(1);
+      s+='<line x1="'+L+'" x2="'+(W-R)+'" y1="'+y+'" y2="'+y+'" stroke="var(--line-soft)"/><text x="'+(L-6)+'" y="'+(+y+4)+'" text-anchor="end" font-size="11" fill="var(--fg3)">'+v+'</text>'});
+    var pas=[60,300,600,900,1800,3600,7200].filter(function(v){return tmax/v<=pw/62})[0]||7200;for(var t=0;t<=tmax;t+=pas)s+='<text x="'+X(t).toFixed(1)+'" y="'+(H-8)+'" text-anchor="middle" font-size="11" fill="var(--fg3)">'+fmtT(t)+'</text>';
+    s+='<path d="'+ln(2)+'L'+X(tmax).toFixed(1)+' '+Y(0)+'L'+L+' '+Y(0)+'Z" fill="var(--info)" fill-opacity=".28" stroke="none"/>';
+    s+='<path d="'+ln(2)+'" fill="none" stroke="var(--info)" stroke-width="1.2"/><path d="'+ln(1)+'" fill="none" stroke="var(--accent)" stroke-width="1.2"/>';
+    var cll=+el.dataset.cll;if(cll>0&&cll<=top){var yc=Y(cll).toFixed(1);s+='<line x1="'+L+'" x2="'+(W-R)+'" y1="'+yc+'" y2="'+yc+'" stroke="var(--fg2)" stroke-dasharray="4 3"/>'+
+      '<text x="'+(L+6)+'" y="'+(yc-5)+'" font-size="11" fill="var(--fg)" stroke="var(--panel)" stroke-width="3" paint-order="stroke">MaxCLL annoncé : '+cll+' nits</text>'}
+    s+='<line class="lx" x1="0" x2="0" y1="'+T+'" y2="'+(T+ph)+'" stroke="var(--fg2)" visibility="hidden"/><rect x="'+L+'" y="'+T+'" width="'+pw+'" height="'+ph+'" fill="transparent"/></svg>';
+    el.innerHTML='<div class="lumlg"><span><i style="background:var(--accent)"></i>Pic de l\'image</span><span><i style="background:var(--info)"></i>Moyenne de l\'image</span></div>'+
+      '<div class="lumbox">'+s+'<div class="lumtip" hidden></div></div><p class="sub" style="margin:6px 0 0">Nits, échelle de l\'œil (PQ). Une image mesurée par seconde ; chaque point garde la plus lumineuse de son instant.</p>';
+    var sv=el.querySelector('svg'),tip=el.querySelector('.lumtip'),lx=sv.querySelector('.lx');
+    var bouge=function(ev){var bx=sv.getBoundingClientRect(),x=(ev.touches?ev.touches[0].clientX:ev.clientX)-bx.left;if(x<L||x>W-R){tip.hidden=true;lx.setAttribute('visibility','hidden');return}
+      var t=(x-L)/pw*tmax,i=Math.min(C.length-1,Math.max(0,Math.round(t/tmax*(C.length-1)))),p=C[i];
+      lx.setAttribute('x1',X(p[0]));lx.setAttribute('x2',X(p[0]));lx.setAttribute('visibility','visible');
+      tip.innerHTML='<b>'+fmtT(p[0])+'</b><br>Pic : '+Math.round(p[1])+' nits<br>Moyenne : '+Math.round(p[2])+' nits';tip.hidden=false;
+      tip.style.left=Math.min(W-130,Math.max(0,X(p[0])+8))+'px'};
+    sv.addEventListener('mousemove',bouge);sv.addEventListener('touchmove',bouge,{passive:true});sv.addEventListener('touchstart',bouge,{passive:true});
+    sv.addEventListener('mouseleave',function(){tip.hidden=true;lx.setAttribute('visibility','hidden')})}
+  function fmtT(t){t=Math.round(t);var h=Math.floor(t/3600),m=Math.floor(t%3600/60);return h?h+' h '+String(m).padStart(2,'0'):m+' min'}
   /* ---------- preuve à l'œil (03/12) : frise du temps + images avec verdict ---------- */
   function hms(n,fps){var s=Math.floor(n/fps),h=Math.floor(s/3600),m=Math.floor(s%3600/60);return (h?h+' h ':'')+String(m).padStart(h?2:1,'0')+' min '+String(s%60).padStart(2,'0')+' s'}
-  function friser(){hybPistes();document.querySelectorAll('[data-frise]:not([data-fait])').forEach(function(el){el.setAttribute('data-fait','1');
+  function friser(){hybPistes();graphes();document.querySelectorAll('[data-frise]:not([data-fait])').forEach(function(el){el.setAttribute('data-fait','1');
     api('/api/dv/frise/'+el.dataset.frise).then(function(f){el.innerHTML=friseHtml(f,el.dataset.v,el.dataset.frise,el.dataset.pl==='1');if(f.ok&&f.planche&&f.planche.length&&el.dataset.pl==='1'&&el.querySelector('.fz-rows'))imagesFrise(el,f,el.dataset.frise)}).catch(function(){el.innerHTML='<h4>Preuve à l\'œil</h4><p class="sub" style="margin:0">Frise indisponible pour le moment.</p>'})})}
   function friseHtml(f,v,id,pl){var h='<h4>Preuve à l\'œil</h4>';
     if(!f.ok)return h+'<p class="sub" style="margin:0 0 8px">'+esc(f.raison||'Frise indisponible.')+'</p>'+(pl?'<img src="/api/dv/planche/'+id+'" alt="Images autour des repères" style="width:100%;border-radius:10px;border:1px solid var(--line)" loading="lazy">':'');

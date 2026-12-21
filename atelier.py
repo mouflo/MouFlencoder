@@ -123,6 +123,26 @@ def pistes(path):
     return out
 
 
+def _rang(x):
+    """Ordre de tri des pistes audio : le sans perte d'abord, puis la note."""
+    return (x.get("sans_perte", False), x.get("score", 0))
+
+
+def _comparer(x, b):
+    """1 si la piste x est meilleure que b, -1 si moins bonne, 0 si équivalente.
+    Le sans perte bat toujours le compressé avec perte ; sinon il faut 15 % d'écart de note ; à note proche,
+    plus de canaux ou l'Atmos / DTS:X départagent (une 7.1 n'est jamais « équivalente » à une 5.1)."""
+    if x.get("sans_perte") != b.get("sans_perte"):
+        return 1 if x.get("sans_perte") else -1
+    if x["score"] > b["score"] * 1.15:
+        return 1
+    if b["score"] > x["score"] * 1.15:
+        return -1
+    kx = (x.get("ch", 0), "Atmos" in x.get("format", "") or "DTS:X" in x.get("format", ""))
+    kb = (b.get("ch", 0), "Atmos" in b.get("format", "") or "DTS:X" in b.get("format", ""))
+    return (kx > kb) - (kx < kb)
+
+
 def recommander(pb, pa, synchro_ok):
     """Cases précochées et phrases d'explication. pb = pistes de la base, pa = pistes de l'autre fichier.
     Règle : on garde tout ce qui est dans la base ; une piste audio de l'autre fichier est cochée si elle est nettement meilleure (+15 %) que la
@@ -134,10 +154,10 @@ def recommander(pb, pa, synchro_ok):
         x["coche"], x["avis"] = False, ""
     meilleur_b = {}
     for x in pb:
-        if x["type"] == "audio" and not x["groupe"].startswith("com-") and (x["groupe"] not in meilleur_b or x["score"] > meilleur_b[x["groupe"]]["score"]):
+        if x["type"] == "audio" and not x["groupe"].startswith("com-") and (x["groupe"] not in meilleur_b or _rang(x) > _rang(meilleur_b[x["groupe"]])):
             meilleur_b[x["groupe"]] = x
     vus = set()
-    for x in sorted([p for p in pa if p["type"] == "audio"], key=lambda p: -p["score"]):
+    for x in sorted([p for p in pa if p["type"] == "audio"], key=lambda p: _rang(p), reverse=True):
         g = x["groupe"]
         if g.startswith("com-"):
             x["avis"] = "Piste de commentaire."
@@ -150,13 +170,13 @@ def recommander(pb, pa, synchro_ok):
             x["avis"] = "Une meilleure piste de la même langue est déjà proposée."
             continue
         vus.add(g)
-        if x["score"] > b["score"] * 1.15:
+        if _comparer(x, b) > 0:
             x["avis"] = f"Meilleure que celle de ton fichier ({b['format']} {b['canaux']}{', ' + str(b['kbps']) + ' kb/s' if b['kbps'] else ''}) : {x['explication']}."
             if synchro_ok:
                 x["coche"], b["coche"] = True, False
                 b["avis"] = "Remplacée par une meilleure piste de l'autre fichier (recoche-la pour garder les deux)."
             x["mieux"] = True
-        elif b["score"] > x["score"] * 1.15:
+        elif _comparer(x, b) < 0:
             x["avis"] = f"Moins bonne que celle de ton fichier ({b['format']} {b['canaux']}) : inutile."
         else:
             x["avis"] = f"Équivalente à celle de ton fichier ({b['format']} {b['canaux']}{', ' + str(b['kbps']) + ' kb/s' if b['kbps'] else ''}) : on garde la tienne."
@@ -174,7 +194,7 @@ def recommander(pb, pa, synchro_ok):
     for x in pb:
         if x["type"] == "audio" and not x["avis"]:
             g = [p for p in pa if p["type"] == "audio" and p["groupe"] == x["groupe"]]
-            x["avis"] = "La meilleure de sa langue." if all(x["score"] >= p["score"] * 0.87 for p in g) else ""
+            x["avis"] = "La meilleure de sa langue." if all(_comparer(p, x) <= 0 for p in g) else ""
     return pb, pa
 
 

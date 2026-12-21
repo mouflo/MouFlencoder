@@ -235,6 +235,18 @@ def init_app(app):
         f = dvmod.PLANCHES / (f"{jid}-fin.png" if request.args.get("fin") else f"{jid}.png")
         return send_file(f, mimetype="image/png", max_age=3600) if f.exists() else (jsonify(error="pas de planche"), 404)
 
+    @app.get("/api/dv/graphe/<int:jid>/<nom>")
+    def dv_graphe(jid, nom):
+        """Graphique d'un travail (21/12) : PNG de dovi_tool / hdr10plus_tool, ou courbe de lumière en JSON (nom = lum)."""
+        if nom == "lum":
+            c = dvmod.lumiere_courbe(jid)
+            return jsonify(courbe=c) if c else (jsonify(error="pas de mesure de lumière"), 404)
+        try:
+            f = dvmod.graphe(jid, nom)
+        except Exception as e:  # noqa: BLE001
+            return jsonify(error="graphique impossible : " + str(e)[:200]), 500
+        return send_file(f, mimetype="image/png", max_age=3600) if f else (jsonify(error="graphique indisponible"), 404)
+
     @app.post("/api/dv/fix_many")
     def dv_fix_many():
         """Réparation en lot (toute une série) : remplacement direct, chaque fichier contrôlé avant d'être remplacé."""

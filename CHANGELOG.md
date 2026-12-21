@@ -1,5 +1,14 @@
 # Historique
 
+## 1.56 — 21 décembre 2026
+
+- **17/12** — Pistes : une piste sans perte (TrueHD, DTS-HD MA) passe toujours devant une piste compressée de la même langue ; à note proche, le nombre de canaux et l'Atmos départagent (1.55).
+- **21/12** — Dolby Vision : **réglages de la couche et lumière réelle de l'image** (voir [docs/DOLBY-VISION.md](docs/DOLBY-VISION.md), partie 12) :
+  - version CM, trims (L2/L8) et L6 comparés aux étiquettes HDR10 du fichier, à chaque contrôle ;
+  - lumière de l'image mesurée en nits (une image par seconde) pendant la relecture du contrôle, sans lecture de plus, avec sa courbe dans la page ;
+  - graphiques L1, L2 et HDR10+ (`dovi_tool plot`, `hdr10plus_tool plot`) ;
+  - hybrides : L6 aligné sur le HDR10 de la base ; version CM, trims et L6 vérifiés dans le fichier fabriqué.
+
 ## 1.54 — 15 décembre 2026
 
 Du 5 au 15 décembre : Dolby Vision plus fin, sous-titres (coréen, PGS, HDR) et traitement automatique. Détail DV dans [docs/DOLBY-VISION.md](docs/DOLBY-VISION.md).
