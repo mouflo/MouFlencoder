@@ -104,8 +104,18 @@ def _fr(p):
     return p["lang"] in ("fre", "fra", "fr")
 
 
+_COMM = re.compile(r"comment", re.I)
+_LANGUE = re.compile(r"VO|VOST\w*|VOF|VF[FIQ2]?|ENG?|FR|TRUEFRENCH", re.I)   # mot de langue collé au bloc audio : écriture par langue
+
+
+def _a_nommer(ps):
+    """Pistes qui comptent pour le nom : les commentaires n'y figurent pas (26/12)."""
+    return [p for p in ps if not _COMM.search(p["titre"])]
+
+
 def bloc_voulu(ps, sep, vf_dabord=True):
     """Codecs du nom : la VF d'abord, puis la VO (demande de l'utilisateur, 04/12) ; un même codec/canaux n'est écrit qu'une fois."""
+    ps = _a_nommer(ps)
     if vf_dabord:
         ps = [p for p in ps if _fr(p)] + [p for p in ps if not _fr(p)]
     vus, morceaux = set(), []
@@ -119,7 +129,7 @@ def bloc_voulu(ps, sep, vf_dabord=True):
 
 
 def corriger_audio(stem, ps):
-    if not ps:
+    if not _a_nommer(ps):
         return stem, "audio : aucune piste"
     bs = blocs_audio(stem)
     if not bs:
@@ -127,23 +137,79 @@ def corriger_audio(stem, ps):
     if len(bs) > 1:
         return stem, "audio : codecs éparpillés dans le nom (" + " | ".join(stem[b["deb"]:b["fin"]] for b in bs) + ")"
     b = bs[0]
-    dans_nom = {_fam(t.group("c")) for t in b["toks"] if t.group("c")}
-    reel = {p["fam"] for p in ps}
     txt = stem[b["deb"]:b["fin"]]
-    seps = re.findall(r"[ ._]", txt)
+    if re.match(r"[A-Za-z0-9]", stem[b["fin"]:b["fin"] + 1]):
+        return stem, f"audio : bloc « {txt} » collé au mot suivant"
+    voisins = re.findall(r"[A-Za-z0-9]+", stem[:b["deb"]])[-1:] + re.findall(r"[A-Za-z0-9]+", stem[b["fin"]:])[:1]
+    if any(_LANGUE.fullmatch(w) for w in voisins):
+        return stem, f"audio : bloc « {txt} » rangé par langue dans le nom"
+    if b["toks"][0].group("n"):
+        return stem, f"audio : canaux écrits avant le codec (« {txt} »), écriture par langue"
+    seps = re.findall(r"[ _]|(?<![0-9])\.|\.(?![0-9])", txt)
     sep = max(set(seps), key=seps.count) if seps else (" " if stem.count(" ") >= stem.count(".") else ".")
     nouveau = bloc_voulu(ps, sep)
-    if dans_nom <= reel and not (txt == bloc_voulu(ps, sep, False) and txt != nouveau):
-        return stem, ""                                 # rien de faux (au pire incomplet) : on ne renomme pas pour si peu
-        # (seule exception : un bloc écrit par nous dans l'ordre des pistes, remis VF d'abord)
+    gn, gv = _groupes_nom(b), _groupes_voulus(ps)
+    if len(gn) == len(gv) and all(f1 == f2 and (c1 is None or c1 == c2) for (f1, c1), (f2, c2) in zip(gn, gv)):
+        return stem, ""                                 # mêmes codecs, mêmes canaux, VF d'abord : l'écriture d'origine est gardée
+    # 26/12 (demande de l'utilisateur) : le bloc suit les pistes réelles, celle en français d'abord, même s'il était
+    # seulement incomplet (avant : on ne touchait qu'à un codec faux).
     return stem[:b["deb"]] + nouveau + stem[b["fin"]:], f"audio « {txt} » → « {nouveau} »"
 
 
-def nom_suivant_pistes(nom, ps):
-    """Renvoie (nouveau nom, [ce qui a changé], [raisons de ne pas toucher])."""
+def _groupes_nom(b):
+    """Codecs du bloc du nom, dans l'ordre : [(famille, canaux ou None)] ; les canaux suivent leur codec."""
+    gs = []
+    for t in b["toks"]:
+        if t.group("c"):
+            gs.append([_fam(t.group("c")), None])
+        elif t.group("n") and gs and gs[-1][1] is None:
+            gs[-1][1] = re.sub(r"[ ._]", ".", t.group("n"))
+    return [tuple(g) for g in gs]
+
+
+def _groupes_voulus(ps):
+    """Mêmes groupes que bloc_voulu() écrirait, en [(famille, canaux)]."""
+    ps = _a_nommer(ps)
+    ps = [p for p in ps if _fr(p)] + [p for p in ps if not _fr(p)]
+    vus, gs = set(), []
+    for p in ps:
+        if (p["lib"], p["ch"]) not in vus:
+            vus.add((p["lib"], p["ch"]))
+            gs.append((p["fam"], p["ch"] or None))
+    return gs
+
+
+# ---------------------------------------------------------------- Dolby Vision / HDR10+
+# 26/12 (demande de l'utilisateur) : une couche Dolby Vision fabriquée (depuis le HDR10+, hybride) doit se voir dans le nom.
+_DV_NOM = re.compile(r"(?:(?<![A-Za-z0-9])|(?<=hybri))(?:DV\d*|DoVi|DOLBY[ ._-]?VISION)(?![A-Za-z])", re.I)
+_HDR_NOM = re.compile(r"(?<![A-Za-z0-9])(?:HDR10Plus|HDR10\+|HDR10P|HDR10|HDR)(?![A-Za-z0-9+])", re.I)
+_RESO = re.compile(r"(?<![A-Za-z0-9])(?:2160p|1080p|720p)(?![A-Za-z0-9])", re.I)
+
+
+def corriger_video(stem, v):
+    """v : type de la vidéo ({"dv": profil ou None, "hp": HDR10+}). Ajoute « DV » (et « HDR10Plus ») s'ils manquent au nom."""
+    if not v or not v.get("dv") or _DV_NOM.search(stem):
+        return stem, ""
+    sep = " " if stem.count(" ") > stem.count(".") else "."
+    hs = list(_HDR_NOM.finditer(stem))
+    if len(hs) > 1:
+        return stem, "vidéo : plusieurs mentions HDR dans le nom"
+    if hs:
+        m = hs[0]
+        voulu = "DV" + sep + ("HDR10Plus" if v.get("hp") else m.group(0))
+        return stem[:m.start()] + voulu + stem[m.end():], f"vidéo « {m.group(0)} » → « {voulu} »"
+    rs = list(_RESO.finditer(stem))
+    if len(rs) != 1:
+        return stem, "vidéo : ni HDR ni définition dans le nom pour y placer « DV »"
+    voulu = "DV" + sep + "HDR10Plus" + sep if v.get("hp") else "DV" + sep
+    return stem[:rs[0].start()] + voulu + stem[rs[0].start():], f"vidéo : « {voulu.strip(sep)} » ajouté"
+
+
+def nom_suivant_pistes(nom, ps, video=None):
+    """Renvoie (nouveau nom, [ce qui a changé], [raisons de ne pas toucher]). video : type_video() du fichier, ou None."""
     stem, ext = (nom.rsplit(".", 1) + [""])[:2]
     faits, refus = [], []
-    for f in (corriger_langue, corriger_audio):
+    for f in (corriger_langue, corriger_audio, lambda s, _p: corriger_video(s, video)):
         stem2, msg = f(stem, ps)
         if stem2 != stem:
             faits.append(msg)

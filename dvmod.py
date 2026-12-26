@@ -2306,7 +2306,7 @@ def generique_apres_recalage(a, g):
 
 
 def verifier(sortie, base, s_base, coupes_base, n_video, pile_attendue, a=0.0, b=100.0, h10_attendu=None, nb_attendu=None, generique=None,
-             reglages=None):
+             reglages=None, scenes_attendues=None):
     """Contrôle du fichier fabriqué : même vidéo, même durée, mêmes pistes, et sa couche tombe pile sur les coupes de la base, partout, sans décalage.
     h10_attendu : JSON HDR10+ injecté ; le HDR10+ relu dans le fichier doit lui être identique image par image (résultat à part, dans « hdr10p »)."""
     _attendre_feu()
@@ -2355,6 +2355,12 @@ def verifier(sortie, base, s_base, coupes_base, n_video, pile_attendue, a=0.0, b
         if jid:                                          # graphiques de la couche livrée (sa couche n'est gardée nulle part ailleurs)
             graphs = [g for g in graphes_possibles(ic) if tracer(g, d / "rpu.bin", None, os.path.basename(sortie)[:120], PLANCHES / f"{jid}-g-{g}.png")]
         a = aligner(ic["scenes"], coupes_base, ic["frames"], n_video)
+        if scenes_attendues is not None:    # 25/12 : couche générée (calée par construction) : elle doit être celle générée, plan pour plan
+            ok = list(ic["scenes"]) == list(scenes_attendues)
+            p0 = _pile(ic["scenes"], coupes_base)
+            a = dict(a, verdict_brut=a["verdict"], verdict="OK" if ok else "DIFFERENTE", pile=round(p0, 3),
+                     phrase=(f"Couche identique à celle générée ({len(ic['scenes'])} plans aux mêmes images), {p0 * 100:.0f} % des plans pile."
+                             if ok else "la couche du fichier fabriqué n'est pas celle générée (plans à d'autres images)"))
         gt = generique_apres_recalage(a, generique) if a["verdict"] != "OK" else None
         if gt:      # 09/12 : seul reste le passage de générique déjà écarté au contrôle
             a = dict(a, verdict="OK", pile=gt["pile"], generique_tolere=gt,
@@ -3297,10 +3303,14 @@ def _gen(job):
             return "GEN_REFUS", "Génération impossible : " + (r.stderr or r.stdout)[-300:], res
         ic = info_couche(rpu)
         a = aligner(ic["scenes"], C, ic["frames"], n_video)
+        if ic["frames"] == n_video:   # 25/12 (Ash 2025) : générée image par image depuis le HDR10+ du fichier, donc calée par construction ;
+            p0 = _pile(ic["scenes"], C)  # un « décalage » vu par aligner n'est que du bruit (montage rapide), il reste noté pour info
+            a = dict(a, verdict_brut=a["verdict"], verdict="OK", pile=round(p0, 3),
+                     phrase=f"Calée par construction sur le HDR10+ du fichier : {p0 * 100:.0f} % des plans pile sur les coupes repérées.")
         res.update(couche=dict({k: v for k, v in ic.items() if k != "scenes"}), synchro=a)
-        if ic["frames"] != n_video or a["verdict"] != "OK":
-            c("Couche générée", "bad", a["phrase"])
-            return "GEN_REFUS", "La couche générée ne tombe pas assez sur les changements de plan : " + a["phrase"], res
+        if ic["frames"] != n_video:
+            c("Couche générée", "bad", f"La couche a {ic['frames']} images pour {n_video} images de vidéo.")
+            return "GEN_REFUS", f"Génération impossible : la couche a {ic['frames']} images pour {n_video} images de vidéo.", res
         c("Couche générée", "ok", f"Profil {ic['profile']}, {ic['dm']}, {ic['shots']} plans, zone active {ic.get('l5') or 'pleine'}. {a['phrase']}")
         ph = (f"Une couche Dolby Vision peut être générée depuis le HDR10+ du fichier : {ic['shots']} plans, {a['pile'] * 100:.0f} % pile sur les changements de plan. "
               "Elle reprend les réglages scène par scène du HDR10+ (sans les retouches d'étalonneur d'une vraie couche de studio).")
@@ -3313,7 +3323,7 @@ def _gen(job):
         vid = preparer_video(base, s, rpu, work, q(0.02), q(0.45))
         sortie, harmo = finir(base, s, vid, ["--no-video", str(base)], work, q(0.45), q(0.72))     # une seule écriture (03/12)
         res["harmonisation"] = harmo
-        ver = verifier(sortie, base, s, C, n_video, a["pile"], q(0.72), q(0.88), nb_attendu=-1)
+        ver = verifier(sortie, base, s, C, n_video, a["pile"], q(0.72), q(0.88), nb_attendu=-1, scenes_attendues=ic["scenes"])
         res["verification"] = ver
         if not ver["ok"]:
             return "GEN_REFUS", "Fichier fabriqué mais refusé au contrôle, l'original n'est pas touché : " + " ; ".join(ver["problemes"]), res

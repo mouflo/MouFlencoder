@@ -1,5 +1,16 @@
 # Historique
 
+## 1.60 — 26 décembre 2026
+
+- Nom des films : après une conversion HDR10+ → Dolby Vision, le nom indique « DV » (par exemple `DV.HDR10Plus`). Les codecs audio du nom suivent les vraies pistes, la VF d'abord ; la team d'origine est toujours gardée. En cas de nom ambigu (bloc collé, langue voisine, canaux écrits avant le codec), le nom n'est pas touché.
+- Renommage : les fichiers annexes (.nfo, images) suivent le film ; les identifiants TMDb/IMDb et l'état de lecture de chaque utilisateur Emby sont notés avant puis remis sur le nouvel élément si besoin.
+- Registre : le chemin est mis à jour après renommage pour les travaux Dolby Vision et Pistes aussi.
+
+## 1.59 — 25 décembre 2026
+
+- HDR10+ → Dolby Vision : faux refus « décalage » corrigé.
+- Coréen : les lots continus ne se bloquent plus sur les fiches jugées inutiles.
+
 ## 1.58 — 24 décembre 2026
 
 - Dolby Vision : le compte rendu d'un hybride ou d'une couche générée depuis le HDR10+, une fois le fichier fabriqué, ne dit plus « l'hybride peut être fabriqué » / « une couche peut être générée » : il dit ce qui a été fait et vérifié.

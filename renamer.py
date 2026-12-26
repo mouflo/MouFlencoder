@@ -140,7 +140,12 @@ def radarr_apres(chemin):
     nom = nom_film(p.name)
     try:   # la langue (VF2 -> VFF) et le bloc audio du nom suivent les pistes réelles (04/12, voir nomfilm.py)
         import nomfilm
-        nom = nomfilm.nom_suivant_pistes(nom, nomfilm.pistes(str(p)))[0]
+        try:   # 26/12 : « DV » / « HDR10Plus » ajoutés au nom quand le fichier en a (couche fabriquée par le module DV)
+            import hdr10p
+            video = hdr10p.type_video(str(p))
+        except Exception:  # noqa: BLE001
+            video = None
+        nom = nomfilm.nom_suivant_pistes(nom, nomfilm.pistes(str(p)), video)[0]
     except Exception:  # noqa: BLE001  (au pire, seul le nom de la team change, comme avant)
         pass
     nouveau = p.with_name(nom)
@@ -148,6 +153,7 @@ def radarr_apres(chemin):
         if nouveau.exists():
             raise RuntimeError("un fichier porte déjà le nouveau nom : " + nouveau.name)
         os.rename(p, nouveau)
+        renommer_annexes(p, nouveau)
     b, k = acces("radarr")
     if b and k:
         try:
@@ -159,7 +165,74 @@ def radarr_apres(chemin):
     return nouveau
 
 
+def renommer_annexes(ancien, nouveau):
+    """26/12 : les fichiers qui portent le nom du film (.nfo d'Emby avec l'identifiant TMDb, vignettes .bif, sous-titres, bande-annonce)
+    suivent le renommage ; sans eux, Emby réidentifiait le film d'après son seul nom (Ash 2025 pris pour Avatar)."""
+    a, n = Path(ancien).stem, Path(nouveau).stem
+    for f in Path(ancien).parent.iterdir():
+        if f.name == Path(nouveau).name or not f.name.startswith(a) or f.name[len(a):len(a) + 1] not in (".", "-"):
+            continue
+        cible = f.with_name(n + f.name[len(a):])
+        if not cible.exists():
+            try:
+                os.rename(f, cible)
+            except OSError:
+                pass
+
+
 # ---------------------------------------------------------------- Emby
+def emby_films_avant(host, cle, chemins):
+    """Avant de renommer des films : identifiants (TMDb, IMDb…) et état de lecture de chaque utilisateur, par chemin."""
+    voulus = {str(c) for c in chemins}
+    if not (host and cle and voulus):
+        return {}
+    avant = {}
+    for i in (_emby(host, cle, "GET", "/Items?Recursive=true&IncludeItemTypes=Movie&Fields=Path,ProviderIds") or {}).get("Items", []):
+        if i.get("Path") in voulus:
+            avant[i["Path"]] = {"id": i["Id"], "ids": i.get("ProviderIds") or {}, "lecture": {}}
+    if avant:
+        for u in _emby(host, cle, "GET", "/Users") or []:
+            for i in (_emby(host, cle, "GET", f"/Users/{u['Id']}/Items?Recursive=true&IncludeItemTypes=Movie&Fields=Path") or {}).get("Items", []):
+                ud = i.get("UserData") or {}
+                if i.get("Path") in avant and (ud.get("Played") or ud.get("PlaybackPositionTicks") or ud.get("IsFavorite") or ud.get("PlayCount")):
+                    avant[i["Path"]]["lecture"][u["Id"]] = {k: ud.get(k) for k in _UD if ud.get(k) is not None}
+    return avant
+
+
+def emby_films_apres(host, cle, avant, correspondance, attente=300):
+    """Après le renommage : le nouvel élément d'Emby reprend les identifiants de l'ancien (Emby se trompait parfois de film) et
+    l'état de lecture de chacun. correspondance : {ancien chemin: nouveau chemin}. Renvoie le nombre de films remis d'aplomb."""
+    attendus = {correspondance[a]: v for a, v in avant.items() if correspondance.get(a) and correspondance[a] != a}
+    if not attendus:
+        return 0
+    t0, trouves = time.time(), {}
+    while time.time() - t0 < attente and len(trouves) < len(attendus):
+        time.sleep(15)
+        for i in (_emby(host, cle, "GET", "/Items?Recursive=true&IncludeItemTypes=Movie&Fields=Path,ProviderIds") or {}).get("Items", []):
+            if i.get("Path") in attendus and i["Id"] != attendus[i["Path"]]["id"]:
+                trouves[i["Path"]] = i
+    users = _emby(host, cle, "GET", "/Users") or []
+    admin = next((u["Id"] for u in users if (u.get("Policy") or {}).get("IsAdministrator")), users[0]["Id"] if users else None)
+    remis = 0
+    for chemin, i in trouves.items():
+        v = attendus[chemin]
+        ids = {k: x for k, x in v["ids"].items() if k in ("Tmdb", "Imdb", "Tvdb") and x}
+        if ids and any((i.get("ProviderIds") or {}).get(k) != x for k, x in ids.items()) and admin:
+            dto = _emby(host, cle, "GET", f"/Users/{admin}/Items/{i['Id']}")
+            dto["ProviderIds"] = dict(v["ids"])
+            _emby(host, cle, "POST", f"/Items/{i['Id']}", dto)
+            _emby(host, cle, "POST", f"/Items/{i['Id']}/Refresh?Recursive=true&MetadataRefreshMode=FullRefresh"
+                                     "&ImageRefreshMode=FullRefresh&ReplaceAllMetadata=true&ReplaceAllImages=true")
+            time.sleep(20)   # la fiche est relue avec les bons identifiants avant de remettre l'état de lecture
+        for uid, ud in v["lecture"].items():
+            cur = (_emby(host, cle, "GET", f"/Users/{uid}/Items/{i['Id']}") or {}).get("UserData") or {}
+            if bool(cur.get("Played")) != bool(ud.get("Played")) or (cur.get("PlaybackPositionTicks") or 0) != (ud.get("PlaybackPositionTicks") or 0) \
+                    or bool(cur.get("IsFavorite")) != bool(ud.get("IsFavorite")):
+                _emby(host, cle, "POST", f"/Users/{uid}/Items/{i['Id']}/UserData", dict(ud))
+        remis += 1
+    return remis
+
+
 def emby_prevenir(emby_host, ancien, nouveau):
     cle = os.getenv("EMBY_API_KEY", "")
     if not (emby_host and cle):
@@ -219,6 +292,12 @@ def apres_lot(items, emby_host):
                     for c in chemins:
                         n = out.get(c)
                         res[c] = (Path(n), "") if n else (None, "fichier introuvable dans Sonarr après le rescan")
+    cle = os.getenv("EMBY_API_KEY", "")
+    films = [c for c, cat in items if cat not in ("anime", "series")]
+    try:
+        avant = emby_films_avant(emby_host, cle, films)
+    except Exception:  # noqa: BLE001  (au pire, Emby voit un nouveau fichier, comme avant)
+        avant = {}
     for c, cat in items:
         if cat not in ("anime", "series"):
             try:
@@ -244,6 +323,11 @@ def apres_lot(items, emby_host):
                 urllib.request.urlopen(req, timeout=60).read()
             except Exception:  # noqa: BLE001
                 pass
+    if avant:
+        try:
+            emby_films_apres(emby_host, cle, avant, {c: str(f) for c, (f, _e) in res.items() if f is not None})
+        except Exception:  # noqa: BLE001
+            pass
     return res
 
 

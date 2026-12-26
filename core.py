@@ -1220,7 +1220,7 @@ def _flush_notifs():
             final, err = res.get(r["actuel"] or r["path"], (None, "pas de résultat"))
             if final is not None:
                 if str(final) != str(r["path"]):
-                    sql("UPDATE registry SET orig_path=COALESCE(orig_path,path), path=? WHERE path=? AND statut IN ('REMPLACE','REMUXE')", (str(final), r["path"]))
+                    sql("UPDATE registry SET orig_path=COALESCE(orig_path,path), path=? WHERE path=? AND statut IN ('REMPLACE','REMUXE','DV_GENERE','DV_HYBRIDE','DV_CORRIGE','DV_RETIRE','PISTES')", (str(final), r["path"]))
                     sql("UPDATE estimates SET path=? WHERE path=?", (str(final), r["path"]))
                     suivre_dv(r["path"], final)
                     change = True

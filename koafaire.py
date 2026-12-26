@@ -116,13 +116,25 @@ def liste():
 STOCK_MAX = 10     # lot suivant quand il reste moins de 10 sous-titres à valider : les recherches suivent le rythme des validations
 
 
+def _a_valider():
+    """25/12 : fiches réellement à valider, même règle que la page (st.js) : prêtes sauf avis « inutile » (le film a
+    déjà une bonne piste coréenne, la page la range dans les finis), et refusées avec un doute à lever. Avant, les 11
+    fiches « inutile » comptaient dans le stock et bloquaient le lot suivant depuis le 23/12."""
+    n = 0
+    for r in core.sql("SELECT statut, analyse FROM ko WHERE statut IN ('pret','refuse')"):
+        try:
+            a = json.loads(r["analyse"] or "{}") or {}
+        except ValueError:
+            a = {}
+        n += (r["statut"] == "pret" and a.get("avis") != "inutile") or (r["statut"] == "refuse" and bool(a.get("doute")))
+    return n
 def etat_lot():
     """09/12 (« tant qu'on a du quota, autant relancer d'autres lots ») : où en est le lot.
     cours = films du lot encore à lancer ; suivant = lot fini, le suivant part au prochain tour ; attente = trop de
     sous-titres à valider ; quota = tous les sites ont atteint leur quota du jour ; pause ; arrete (taille 0) ; sans_cle."""
     n = lot_nuit()
     fait = core.sql("SELECT COUNT(*) n FROM ko_rech WHERE lot=1 AND ts>=?", (core.get("ko_lot_debut") or 0,), one=True)["n"]
-    stock = core.sql("SELECT COUNT(*) n FROM ko WHERE statut='pret'", one=True)["n"]
+    stock = _a_valider()
     actifs = [s for s in kosites.SITES if s.actif()]
     ok, why = core.allowed_now("paused", kind="remux")    # pause manuelle, chaleur : comme les remux
     if n <= 0:
