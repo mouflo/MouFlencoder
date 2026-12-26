@@ -1,5 +1,15 @@
 # Historique
 
+## 1.58 — 24 décembre 2026
+
+- Dolby Vision : le compte rendu d'un hybride ou d'une couche générée depuis le HDR10+, une fois le fichier fabriqué, ne dit plus « l'hybride peut être fabriqué » / « une couche peut être générée » : il dit ce qui a été fait et vérifié.
+
+## 1.57 — 24 décembre 2026
+
+- Dolby Vision : nouvel outil **« HDR10+ → Dolby Vision »**. Emby marque « HDR 10 » les HDR10 simples comme les HDR10+ : MouFlencoder lit une seule image de chaque fichier HDR10 (une fois, gardée tant que le fichier ne change pas) pour repérer ceux qui ont du HDR10+. Pour chacun, un seul bouton : analyser, copie de test, puis remplacer (couche générée depuis le HDR10+, avec tous les contrôles) ; les épisodes d'une série sont regroupés, avec un bouton pour toute la série.
+- Recherche de versions : la Corbeille et « Remplaces » de MouFlencoder sont fouillées aussi. Sous la recherche de « Contrôler », un bloc **« Toutes les versions en stock »** liste chaque version trouvée (médiathèque, téléchargements, poubelles, Corbeille) avec son type (Dolby Vision, HDR10+, HDR10) et deux boutons pour la mettre dans l'hybride.
+- Hybride : refus de remplacer un fichier de base rangé dans la Corbeille (copie de test seulement).
+
 ## 1.56 — 21 décembre 2026
 
 - **17/12** — Pistes : une piste sans perte (TrueHD, DTS-HD MA) passe toujours devant une piste compressée de la même langue ; à note proche, le nombre de canaux et l'Atmos départagent (1.55).

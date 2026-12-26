@@ -594,7 +594,7 @@ _RECH_VERROU = threading.Lock()
 
 
 def rechercher(q, limit=40, k=None):
-    """Recherche de fichiers pour l'hybride : médiathèque + dossiers « Poubelle » de Sonarr/Radarr (les versions remplacées y attendent souvent).
+    """Recherche de fichiers pour l'hybride : médiathèque + téléchargements + « Poubelle » de Sonarr/Radarr + Corbeille et Remplaces de MouFlencoder (24/12).
     07/12 : sans accents ni ponctuation ; un seul parcours des téléchargements à la fois ; mots entiers du NOM d'abord."""
     mots = _norm(q).split()
     if len("".join(mots)) < 2:
@@ -614,6 +614,7 @@ def rechercher(q, limit=40, k=None):
     # 03/12 : « transfor » montrait des One Piece « transformé » avant le Transformers des téléchargements, 13e et caché en bas de liste ;
     # pour la source Dolby Vision, les téléchargements passent devant la médiathèque
     rang = {"Téléchargements": 0, "Poubelle Sonarr/Radarr": 1, "Médiathèque": 2} if k == "src" else {"Médiathèque": 0, "Téléchargements": 1, "Poubelle Sonarr/Radarr": 2}
+    rang.update({"Corbeille MouFlencoder": 3, "Remplaces MouFlencoder": 4})
 
     def niveau(p):
         n = _norm(os.path.basename(p))
@@ -622,17 +623,19 @@ def rechercher(q, limit=40, k=None):
         if all(f" {m}" in n for m in mots):
             return 1
         return 2 if all(m in n for m in mots) else 3
-    res.sort(key=lambda r: (niveau(r["p"]), rang.get(r["o"], 3), -r["sz"]))
+    res.sort(key=lambda r: (niveau(r["p"]), rang.get(r["o"], 5), -r["sz"]))
     return [dict(r, file=os.path.basename(r["p"])) for r in res[:limit]]
 
 
 def _recharger_poubelles():
     if time.time() - _RECH["t"] > 120:
         poub, deja = [], set()
-        for racine in (Path(core.NAS_ROOT) / "Downloads" / "Poubelle", Path(core.NAS_ROOT) / "Downloads"):
+        # 24/12 : aussi la Corbeille et « Remplaces » de MouFlencoder (versions remplacées, plus profondes : Series/Show/Saison)
+        for racine, prof, origine in ((Path(core.NAS_ROOT) / "Downloads" / "Poubelle", 3, None), (Path(core.NAS_ROOT) / "Downloads", 3, None),
+                                      (core.CORBEILLE, 5, "Corbeille MouFlencoder"), (core.MFE_DIR / "Remplaces", 5, "Remplaces MouFlencoder")):
             for dp, dn, fn in os.walk(racine):
                 dn[:] = [d for d in dn if not d.startswith((".", "@"))]
-                if dp.count(os.sep) - str(racine).count(os.sep) > 3:
+                if dp.count(os.sep) - str(racine).count(os.sep) > prof:
                     dn[:] = []
                 for f in fn:
                     if f.lower().endswith((".mkv", ".mp4", ".m2ts", ".ts")):
@@ -641,7 +644,7 @@ def _recharger_poubelles():
                             continue
                         deja.add(p)
                         try:
-                            poub.append({"p": p, "sz": round(os.path.getsize(p) / 1048576), "o": "Téléchargements" if "Poubelle" not in p else "Poubelle Sonarr/Radarr"})
+                            poub.append({"p": p, "sz": round(os.path.getsize(p) / 1048576), "o": origine or ("Téléchargements" if "Poubelle" not in p else "Poubelle Sonarr/Radarr")})
                         except OSError:
                             pass
         _RECH.update(t=time.time(), poub=poub)
@@ -3303,6 +3306,8 @@ def _gen(job):
               "Elle reprend les réglages scène par scène du HDR10+ (sans les retouches d'étalonneur d'une vraie couche de studio).")
         if not fab:
             return "GEN_OK", ph, res
+        ph_fait = (f"Couche Dolby Vision générée depuis le HDR10+ : {ic['shots']} plans, {a['pile'] * 100:.0f} % pile sur les changements de plan "   # 24/12 : au passé une fois faite
+                   "(réglages scène par scène du HDR10+, sans les retouches d'étalonneur d'une vraie couche de studio).")
         p = ST["pct"]
         q = lambda f: p + (100 - p) * f
         vid = preparer_video(base, s, rpu, work, q(0.02), q(0.45))
@@ -3315,7 +3320,7 @@ def _gen(job):
         res["livraison"] = livrer(base, sortie, job["mode"], "gen", "couche Dolby Vision générée depuis le HDR10+ : " + ph[:200] + " ; " + harmo, q(0.88), 100)
     finally:
         shutil.rmtree(work, ignore_errors=True)
-    return "FAIT", ("Copie de test prête dans « Tests DV »" if job["mode"] == "test" else "Fichier remplacé, original en Corbeille") + ", " + harmo + ". " + ph, res
+    return "FAIT", ("Copie de test prête dans « Tests DV »" if job["mode"] == "test" else "Fichier remplacé, original en Corbeille") + ", " + harmo + ". " + ph_fait, res
 
 
 def comparer_pistes(base, sb, src, ss, segs, n_b=None, n_s=None, son=None):
@@ -4150,7 +4155,10 @@ def _hybrid(job):
             os.replace(sortie, ex)
             res["examen"] = str(ex)
         shutil.rmtree(work, ignore_errors=True)
-    return "FAIT", ("Copie de test prête dans « Tests DV »" if job["mode"] == "test" else "Fichier remplacé, original en Corbeille") + ", " + (h10_txt + ", " if h10_txt else "") + harmo + ". " + phrase, res
+    return "FAIT", ("Copie de test prête dans « Tests DV »" if job["mode"] == "test" else "Fichier remplacé, original en Corbeille") + ", " + (h10_txt + ", " if h10_txt else "") + harmo + ". " + {
+        "HYBRIDE_OK": "Tous les contrôles étaient bons.",      # 24/12 : plus « l'hybride peut être fabriqué » une fois qu'il l'est
+        "HYBRIDE_ATTENTION": "Fabriqué malgré les réserves acceptées : " + " ".join(x["texte"] for x in reserves),
+        "HYBRIDE_REFUS": "Fabriqué en passant outre le refus : " + " ".join(x["texte"] for x in mauvais)}[verdict], res
 
 
 SANS_REPARATION = {"OK", "GENEREE", "INCERTAIN", "MONTAGE", "INCOMPATIBLE"}   # les décalés sont mis au propre pendant leur réparation

@@ -16,6 +16,7 @@ app = Flask(__name__, static_folder=None)
 VERSION = (BASE / "VERSION").read_text().strip() if (BASE / "VERSION").exists() else ""
 auth.init_app(app, VERSION)
 emby_settings.init_app(app, BASE, lambda: core.get("emby_host"), lambda h: core.put("emby_host", h), on_change=core.refresh_library_async)
+import hdr10p
 import dvmod, dvroutes   # module Dolby Vision : hybrides, contrôle et réparation des couches (sa propre file de travaux)
 dvroutes.init_app(app)
 import komod   # module « Coréen » : sous-titres coréens déposés, contrôlés et intégrés aux films
@@ -401,6 +402,7 @@ def hook_tempo():
 if __name__ == "__main__":
     core.start_worker()
     dvmod.demarrer()
+    hdr10p.demarrer()   # 24/12 : repérage des HDR10+ de la médiathèque (une image par fichier)
     komod.demarrer()
     pgsmod.demarrer()
     auto.demarrer()

@@ -13,7 +13,7 @@
   var frac=function(x){var p=String(x||'').split('/');return p.length>1?(+p[0])/(+p[1]||1):+x};
   var ICON={ok:'✓',warn:'!',bad:'✕',mute:'·'};
   var KIND={check:'Contrôle',fix:'Réparation',hybrid:'Hybride',gen:'Couche depuis le HDR10+',strip:'Retrait de la couche',atelier:'Atelier de pistes',deplacer:'Déplacement'}, MODE={analyse:'analyse',test:'copie de test',replace:'remplacement'};
-  var jobLim=400, ROOT=null, open_=false, tab='faire', timer=null, ST={jobs:[],current:null}, LIBD=null, libQ='', libF='all', libMax=400, libOpen={}, libSel={}, pick={base:null,src:null}, lastShown={};
+  var jobLim=400, ROOT=null, open_=false, tab='faire', timer=null, ST={jobs:[],current:null}, LIBD=null, libQ='', libF='all', libMax=400, libOpen={}, libSel={}, pick={base:null,src:null}, lastShown={}, H10=null, h10Q='', h10Open={}, h10T=0, lvN=0;
 
   var CSS='\
 #v-dv .dvnav{display:flex;flex-wrap:wrap;gap:10px;align-items:center;max-width:100%}#v-dv .dvnav .seg{flex-wrap:wrap;max-width:100%}#v-dv .dvnav .lbl{align-self:center;padding:0 6px 0 8px;font-size:11.5px;text-transform:uppercase;letter-spacing:.05em;color:var(--fg3)}\
@@ -126,6 +126,12 @@
 .dvfrise .fz-rows{display:grid;gap:12px}.dvfrise .fz-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}\
 .dvfrise .fz-cl{font-size:11.5px;color:var(--fg3);margin:0 0 3px;overflow-wrap:anywhere}.dvfrise .fz-img{width:100%;border-radius:8px;border:1px solid var(--line);background-repeat:no-repeat;background-color:#000}\
 .dvfrise .fz-rt{font-size:12.5px;font-weight:600;color:var(--fg2);margin:0 0 4px}.dvfrise .fz-badge{margin-top:5px;font-size:13px;font-weight:600}.dvfrise .fz-badge.ok{color:var(--gain)}.dvfrise .fz-badge.bad{color:var(--bad)}\
+#v-dv .lv{margin-top:12px;border:1px solid var(--line);border-radius:12px;background:var(--raised);padding:10px 12px;min-width:0}#v-dv .lv summary{cursor:pointer;min-height:32px;display:flex;flex-wrap:wrap;align-items:center;gap:4px;overflow-wrap:anywhere}\
+#v-dv .lvl{display:grid;gap:6px;margin-top:8px;max-height:460px;overflow-y:auto;overscroll-behavior:contain}#v-dv .lvr,#v-dv .h10r{display:grid;gap:5px;padding:10px 12px;border-radius:10px;border:1px solid var(--line-soft);background:var(--bg);min-width:0}\
+#v-dv .lvn,#v-dv .h10t{font-weight:600;overflow-wrap:anywhere;font-size:14px}#v-dv .lvm{display:flex;flex-wrap:wrap;gap:5px;align-items:center}#v-dv .lvp{font-size:11.5px;color:var(--fg3);word-break:break-all}#v-dv .lvb{display:flex;flex-wrap:wrap;gap:6px}\
+#v-dv .h10x{margin:0;font-size:13px;color:var(--fg2);line-height:1.45;overflow-wrap:anywhere}#dv-p-h10 #h10-l{display:grid;gap:8px;margin-top:12px}#v-dv .h10r{background:var(--raised)}\
+#v-dv .h10g{border:1px solid var(--line);border-radius:12px;background:var(--raised);min-width:0}#v-dv .h10gh{display:block;width:100%;text-align:left;border:0;background:none;color:var(--fg);padding:12px;font:inherit;cursor:pointer;overflow-wrap:anywhere;min-height:44px}\
+#v-dv .h10eps{display:grid;gap:6px;padding:0 10px 10px}#v-dv .h10r.h10ep{background:var(--bg)}\
 #dv-lbar{background:var(--bg)}#dv-lbar .qgrid{gap:10px}\
 @media (max-width:820px){#v-dv .steps.n3,#v-dv .steps.n4,#v-dv .steps.n5{grid-template-columns:repeat(2,minmax(0,1fr))}#v-dv .tabl .l{display:none}#v-dv .tabl .s{display:inline}\
 #dv-p-ctl table{min-width:0}#dv-p-ctl thead{display:none}#dv-p-ctl tbody,#dv-p-ctl tr,#dv-p-ctl td{display:block}\
@@ -144,12 +150,12 @@
     ROOT.innerHTML='\
 <div class="head"><div><h1>Dolby Vision</h1><p><b>À faire</b> : ce qui attend ta décision, avec le bouton qui le fait. <b>Outils</b> : pour lancer toi-même un contrôle, un hybride ou un mélange de pistes.</p></div><div id="dv-pz"></div></div>\
 <div class="dvnav" id="dv-tabs"><div class="seg" role="group" aria-label="Suivi"><button data-dvt="faire" aria-pressed="true">À faire <span class="nb" id="dv-nf"></span></button><button data-dvt="cours" aria-pressed="false">En cours <span class="sub" id="dv-jn"></span></button><button data-dvt="fini" aria-pressed="false">Terminé</button></div>\
-<div class="seg" role="group" aria-label="Outils"><span class="lbl">Outils</span><button class="tabl" data-dvt="ctl" aria-pressed="false"><span class="l">Contrôler mes fichiers</span><span class="s">Contrôler</span></button><button class="tabl" data-dvt="hyb" aria-pressed="false"><span class="l">Créer un hybride</span><span class="s">Hybride</span></button></div></div>\
+<div class="seg" role="group" aria-label="Outils"><span class="lbl">Outils</span><button class="tabl" data-dvt="ctl" aria-pressed="false"><span class="l">Contrôler mes fichiers</span><span class="s">Contrôler</span></button><button class="tabl" data-dvt="hyb" aria-pressed="false"><span class="l">Créer un hybride</span><span class="s">Hybride</span></button><button class="tabl" data-dvt="h10" aria-pressed="false"><span class="l">HDR10+ → Dolby Vision</span><span class="s">HDR10+</span></button></div></div>\
 <p class="sub dvaide" id="dv-aide"></p>\
 <div id="dv-run"></div>\
-<div id="dv-p-hyb"></div><div id="dv-p-ate" hidden></div><div id="dv-p-ctl" hidden></div><div id="dv-p-job" hidden></div>\
+<div id="dv-p-hyb"></div><div id="dv-p-ate" hidden></div><div id="dv-p-ctl" hidden></div><div id="dv-p-h10" hidden></div><div id="dv-p-job" hidden></div>\
 <div class="modal" id="dv-modal" hidden><div class="box" role="dialog" aria-modal="true" aria-label="Rapport"><div id="dv-mbody"></div><div class="bts"><button class="btn" id="dv-mclose">Fermer</button></div></div></div>';
-    buildHyb();buildAte();buildCtl();
+    buildHyb();buildAte();buildCtl();buildH10();
     $('#dv-tabs').addEventListener('click',function(e){var b=e.target.closest('[data-dvt]');if(b)setTab(b.dataset.dvt)});
     $('#dv-mclose').onclick=function(){$('#dv-modal').hidden=true};
     $('#dv-modal').addEventListener('click',function(e){if(e.target.id==='dv-modal')$('#dv-modal').hidden=true});
@@ -157,11 +163,11 @@
     document.addEventListener('keydown',function(e){if(e.key==='Escape')$('#dv-modal').hidden=true});
   }
   // refonte du 03/12 : « À faire », « En cours » et « Terminé » sont trois vues du même panneau des travaux
-  var AIDE={faire:'Chaque fichier dit ce qui se passe et ce qu\'il faut faire : un seul bouton, celui de l\'action conseillée. Les détails techniques sont repliés.',cours:'Ce qui tourne en ce moment et ce qui attend son tour (un travail à la fois, jamais pendant un encodage).',fini:'Les fichiers réglés, et ceux que tu as ignorés.',ctl:'Toute ta bibliothèque Dolby Vision : lance un contrôle de synchro sur un film, une saison ou tout.',hyb:'Mettre la couche Dolby Vision d\'un fichier sur un autre (l\'image n\'est jamais réencodée).',ate:'Garder l\'image d\'un fichier et reprendre les pistes audio / sous-titres d\'un autre.'};
+  var AIDE={faire:'Chaque fichier dit ce qui se passe et ce qu\'il faut faire : un seul bouton, celui de l\'action conseillée. Les détails techniques sont repliés.',cours:'Ce qui tourne en ce moment et ce qui attend son tour (un travail à la fois, jamais pendant un encodage).',fini:'Les fichiers réglés, et ceux que tu as ignorés.',ctl:'Toute ta bibliothèque Dolby Vision : lance un contrôle de synchro sur un film, une saison ou tout.',hyb:'Mettre la couche Dolby Vision d\'un fichier sur un autre (l\'image n\'est jamais réencodée).',ate:'Garder l\'image d\'un fichier et reprendre les pistes audio / sous-titres d\'un autre.',h10:'Les fichiers HDR10 qui ont du HDR10+ : une couche Dolby Vision peut être générée à partir de leur HDR10+ (l\'image n\'est jamais réencodée).'};
   function setTab(t){if(t==='job'||t==='ate')t='faire';   /* 08/12 : l'Atelier est devenu la page « Pistes » */if(!AIDE[t])t='faire';tab=t;var pj=t==='faire'||t==='cours'||t==='fini';
     if(pj){jobVue={faire:'voir',cours:'att',fini:jobVue==='cote'?'cote':'ok'}[t]}
-    $$('#dv-tabs [data-dvt]').forEach(function(b){b.setAttribute('aria-pressed',b.dataset.dvt===t)});['hyb','ate','ctl'].forEach(function(x){$('#dv-p-'+x).hidden=x!==t});$('#dv-p-job').hidden=!pj;$('#dv-aide').textContent=AIDE[t];
-    if(t==='ctl')loadLib();if(pj)renderJobs();try{localStorage.setItem('mf-dv-tab',t)}catch(e){}}
+    $$('#dv-tabs [data-dvt]').forEach(function(b){b.setAttribute('aria-pressed',b.dataset.dvt===t)});['hyb','ate','ctl','h10'].forEach(function(x){$('#dv-p-'+x).hidden=x!==t});$('#dv-p-job').hidden=!pj;$('#dv-aide').textContent=AIDE[t];
+    if(t==='ctl')loadLib();if(t==='h10')loadH10();if(pj)renderJobs();try{localStorage.setItem('mf-dv-tab',t)}catch(e){}}
 
   /* ---------- hybride ---------- */
   function pickCard(k,n,title,sub){return '<div class="card dvpick" id="dv-pk-'+k+'"><h2><span class="num-step">'+n+'</span>'+title+'</h2><p class="sub" style="margin:-4px 0 10px">'+sub+'</p>\
@@ -289,7 +295,7 @@
   function search(k,q){var box=$('[data-pr="'+k+'"]');var n=sq[k]=(sq[k]||0)+1;if(q.trim().length<2){box.innerHTML='';return}
     box.innerHTML='<span class="sub">Recherche…</span>';
     api('/api/dv/search?k='+(k==='aautre'?'src':k)+'&q='+encodeURIComponent(q)).then(function(l){if(n!==sq[k])return;
-      if(!l.length){box.innerHTML='<span class="sub">Aucun fichier trouvé (médiathèque, téléchargements et poubelles Sonarr/Radarr).</span>';return}
+      if(!l.length){box.innerHTML='<span class="sub">Aucun fichier trouvé (médiathèque, téléchargements, poubelles Sonarr/Radarr, Corbeille de MouFlencoder).</span>';return}
       box.innerHTML=l.map(function(r){var hint=(r.vr?r.vr+' · ':'')+(r.h?r.h+'p · ':'')+fmtMo(r.sz)+' · '+r.o;return '<button data-pick="'+k+'" data-path="'+esc(r.p)+'">'+esc(r.file)+'<small>'+esc(hint)+'</small></button>'}).join('')})}
   /* ---------- navigateur de dossiers (03/12 : choisir un fichier depuis le téléphone, sans taper de chemin) ---------- */
   function sansAcc(s){return (s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'')}
@@ -478,9 +484,10 @@
 <div class="note" style="margin-bottom:14px">Le contrôle lit chaque fichier <b>sans rien modifier</b> (≈ 3 min par épisode, ≈ 6 à 10 min par film 4K) et vérifie que la couche Dolby Vision tombe pile sur les changements de plan de l\'image. Une couche décalée se répare en un clic, fichier par fichier ou toute une série d\'un coup (bouton « Réparer les … décalés ») : le fichier n\'est remplacé qu\'après un contrôle complet, l\'original part en Corbeille et les pistes sont harmonisées au passage.</div>\
 <div class="kpis" id="dv-kpi"></div>\
 <div class="tools" style="margin-top:14px"><input class="search" id="dv-lq" type="text" placeholder="Rechercher une série ou un film" aria-label="Rechercher"><div class="seg" id="dv-lf"></div></div>\
+<div id="dv-lv"></div>\
 <div class="tools qsel" id="dv-lbar"><button class="btn sm" id="dv-lall">Tout cocher (filtre actuel)</button><div class="qbtns"><div class="qbar-top"><b id="dv-ln2"></b><span class="sub" id="dv-lsel2"></span></div><div class="qgrid"><button class="btn sm" id="dv-lnone">Tout décocher</button><button class="btn sm" id="dv-lgo1" disabled title="Les fichiers cochés passent devant tout ce qui attend">Contrôler en priorité</button><button class="btn sm primary" id="dv-lgo" disabled>Contrôler la sélection</button></div></div><button class="btn sm primary" id="dv-lfixall" hidden></button><span class="sub" id="dv-lsel"></span></div>\
 <div class="tblwrap"><table><thead><tr><th style="width:32px"></th><th>Fichier et résultat</th><th class="r">Taille</th><th>État et actions</th></tr></thead><tbody id="dv-lb"><tr><td colspan="4" class="sub">Chargement…</td></tr></tbody></table></div>';
-    var tq;$('#dv-lq').addEventListener('input',function(){clearTimeout(tq);tq=setTimeout(function(){libQ=$('#dv-lq').value.trim().toLowerCase();renderLib()},250)});
+    var tq;$('#dv-lq').addEventListener('input',function(){clearTimeout(tq);tq=setTimeout(function(){libQ=$('#dv-lq').value.trim().toLowerCase();renderLib();versions($('#dv-lq').value)},250)});
   }
   var FILT=[['all','Tous'],['todo','Non contrôlés'],['rep','Réparés'],['bad','Problèmes'],['ok','Bons'],['cote','De côté']];
   function pb(x){return ['MONTAGE','INCOMPATIBLE','INCERTAIN'].indexOf(x.v)>=0}
@@ -521,6 +528,57 @@
   function updSel(){var bloque={};(LIBD||[]).forEach(function(x){if(x.v||x.q)bloque[x.p]=1});Object.keys(libSel).forEach(function(k){if(bloque[k])delete libSel[k]});var n=Object.keys(libSel).filter(function(k){return libSel[k]}).length;$('#dv-lgo').disabled=!n;$('#dv-lgo1').disabled=!n;$('#dv-lgo').textContent=n?'Contrôler la sélection ('+n+')':'Contrôler la sélection';
     var min=0;(LIBD||[]).forEach(function(x){if(libSel[x.p])min+=x.c==='films'?8:3});var txt=n?'≈ '+(min>=60?Math.floor(min/60)+' h '+String(min%60).padStart(2,'0'):min+' min')+' de lecture, sans rien modifier':'';$('#dv-lsel').textContent=txt;$('#dv-lsel2').textContent=txt.replace(', sans rien modifier','');$('#dv-ln2').textContent=n+' coché'+(n>1?'s':'');
     var bar=$('#dv-lbar'),tb=getComputedStyle($('.top')).position==='sticky'?$('.top'):$('.rail');bar.style.top=(tb?tb.offsetHeight:0)+'px';bar.classList.toggle('has',n>0);$('#v-dv').classList.toggle('dvhas',n>0)}
+
+  /* ---------- toutes les versions en stock (24/12 : la recherche de « Contrôler » ne voyait que les fichiers Dolby Vision de la médiathèque) ---------- */
+  var LVT={};
+  function typeTag(t){if(t===undefined)return '<span class="tag mute">lecture…</span>';if(!t)return '';if(t.err)return '<span class="tag mute">illisible</span>';
+    var h=[];if(t.dv)h.push('<span class="tag ok">Dolby Vision '+t.dv+'</span>');if(t.hp)h.push('<span class="tag info">HDR10+</span>');if(!t.dv&&!t.hp)h.push(t.hdr?'<span class="tag info">HDR10</span>':'<span class="tag mute">SDR</span>');return h.join(' ')}
+  function lvRow(r){return '<div class="lvr"><div class="lvn">'+esc(r.file)+'</div><div class="lvm"><span class="tag mute">'+esc(r.o)+'</span> <span class="tag mute">'+fmtMo(r.sz)+'</span> <span data-lvt="'+esc(r.p)+'">'+typeTag(LVT[r.p])+'</span></div><div class="lvp">'+esc(r.p)+'</div><div class="lvb"><button class="btn sm" data-hybpick="base" data-path="'+esc(r.p)+'">Base de l\'hybride</button><button class="btn sm" data-hybpick="src" data-path="'+esc(r.p)+'">Couche de l\'hybride</button></div></div>'}
+  function versions(q){var box=$('#dv-lv'),n=++lvN;q=(q||'').trim();if(q.length<2){box.innerHTML='';return}
+    box.innerHTML='<div class="lv"><p class="sub" style="margin:0"><span class="fzspin"></span> Recherche de toutes les versions en stock…</p></div>';
+    api('/api/dv/search?q='+encodeURIComponent(q)).then(function(l){if(n!==lvN)return;
+      if(!l.length){box.innerHTML='<div class="lv"><p class="sub" style="margin:0">Aucune version de « '+esc(q)+' » en stock (médiathèque, téléchargements, poubelles Sonarr/Radarr, Corbeille de MouFlencoder).</p></div>';return}
+      box.innerHTML='<details class="lv"'+(visibles().length?'':' open')+'><summary><b>Toutes les versions en stock</b> <span class="sub">· '+l.length+' fichier'+(l.length>1?'s':'')+' pour « '+esc(q)+' » : médiathèque, téléchargements, poubelles, Corbeille</span></summary><div class="lvl">'+l.map(lvRow).join('')+'</div></details>';
+      var inc=l.filter(function(r){return LVT[r.p]===undefined}).map(function(r){return r.p});
+      if(inc.length)post('/api/dv/types',{paths:inc}).then(function(t){inc.forEach(function(p){LVT[p]=t[p]||null});if(n!==lvN)return;
+        box.querySelectorAll('[data-lvt]').forEach(function(el){el.innerHTML=typeTag(LVT[el.dataset.lvt])})})})}
+
+  /* ---------- HDR10+ → Dolby Vision (24/12) ---------- */
+  var h10F='hp';
+  function buildH10(){
+    $('#dv-p-h10').innerHTML='\
+<div class="note" style="margin-bottom:14px">Emby affiche « HDR 10 » pour les HDR10 simples comme pour les HDR10+. MouFlencoder lit <b>une seule image</b> de chaque fichier pour repérer ceux qui ont vraiment du HDR10+ ; à partir de ce HDR10+, une couche Dolby Vision peut être générée. Pour chaque fichier, <b>un seul bouton</b> : <b>Analyser</b> (lecture seule, 10 à 20 min pour un film 4K : le HDR10+ doit suivre les changements de plan), puis <b>Copie de test</b> (dans « Tests DV »), puis <b>Remplacer</b> (l\'original part dans la Corbeille, l\'image n\'est jamais réencodée).</div>\
+<div class="kpis" id="h10-kpi"></div><div id="h10-scan"></div>\
+<div class="tools" style="margin-top:14px"><input class="search" id="h10-q" type="text" placeholder="Rechercher une série ou un film" aria-label="Rechercher"><div class="seg" id="h10-f"></div></div>\
+<div id="h10-l"><p class="sub">Chargement…</p></div>';
+    var tq;$('#h10-q').addEventListener('input',function(){clearTimeout(tq);tq=setTimeout(function(){h10Q=sansAcc($('#h10-q').value.trim());renderH10()},250)});
+  }
+  function loadH10(){h10T=Date.now();return api('/api/dv/h10').then(function(d){H10=d;renderH10()})}
+  var H10ACT={analyse:'🔎 Analyser',test:'🧪 Copie de test',replace:'✔ Remplacer…'};
+  var H10TAG={afaire:['info','HDR10+'],pret:['ok','Générable'],test:['ok','Copie de test prête'],attente:['wait','En attente'],cours:['run','En cours'],erreur:['bad','Échec'],refus:['bad','Refusé'],fait:['ok','Remplacé'],dv:['mute','Déjà Dolby Vision'],inconnu:['mute','Pas encore lu'],sans:['mute','Sans HDR10+']};
+  function h10Vis(x){return (h10F==='tous'||(x.hp&&x.etat!=='dv'))&&(!h10Q||sansAcc(x.n+' '+x.file).indexOf(h10Q)>=0)}
+  function h10Row(x,serie){var tg=H10TAG[x.etat]||['mute',''],nm=serie&&x.c!=='films'?'S'+String(x.s||0).padStart(2,'0')+'E'+String(x.e||0).padStart(2,'0')+' · '+x.file:x.file;
+    return '<div class="h10r'+(serie?' h10ep':'')+'"><div class="h10t">'+esc(nm)+'</div><div class="lvm"><span class="tag '+tg[0]+'">'+tg[1]+'</span> <span class="sub">'+fmtMo(x.sz)+'</span></div><p class="h10x">'+esc(x.texte)+'</p>'+
+      ((x.action||x.job)?'<div class="lvb">'+(x.action?'<button class="btn sm primary" data-h10="'+x.action+'" data-path="'+esc(x.p)+'">'+H10ACT[x.action]+'</button>':'')+(x.job?'<button class="btn sm" data-rep="'+x.job+'">Détails</button>':'')+'</div>':'')+'</div>'}
+  function h10Groupes(){var grp={},ord=[];H10.items.filter(h10Vis).forEach(function(x){var k=x.c==='films'?'Films · '+x.n+' · '+x.p:x.n;if(!grp[k]){grp[k]=[];ord.push(k)}grp[k].push(x)});return {grp:grp,ord:ord}}
+  function renderH10(){if(!H10||!$('#h10-l'))return;var L=H10.items,sc=H10.scan||{},nhp=0,nsans=0,nin=0,nfait=0;
+    L.forEach(function(x){if(x.etat==='fait')nfait++;else if(x.etat==='dv')return;else if(x.hp)nhp++;else if(x.hp===false)nsans++;else nin++});
+    $('#h10-kpi').innerHTML=[[L.length,'fichiers HDR10 sans Dolby Vision'],[nhp,'avec HDR10+',nhp?'var(--info)':''],[nsans,'HDR10 simple'],[nin,'pas encore lus'],[nfait,'passés en Dolby Vision',nfait?'var(--gain)':'']].map(function(k){return '<div class="card"><b'+(k[2]?' style="color:'+k[2]+'"':'')+'>'+k[0]+'</b><span>'+k[1]+'</span></div>'}).join('');
+    $('#h10-scan').innerHTML=sc.actif?'<div class="note" style="margin-top:12px"><span class="fzspin"></span> <b>Repérage en cours</b> : '+sc.fait+' / '+sc.total+' fichiers lus (une image chacun). La liste se remplit au fur et à mesure.</div>':nin?'<div class="note" style="margin-top:12px">'+nin+' fichier'+(nin>1?'s':'')+' pas encore lu'+(nin>1?'s':'')+'. <button class="btn sm" data-h10scan style="margin-left:6px">Les lire maintenant</button></div>':'';
+    $('#h10-f').innerHTML=[['hp','Avec HDR10+'],['tous','Tous les HDR10']].map(function(f){return '<button data-h10f="'+f[0]+'" aria-pressed="'+(h10F===f[0])+'">'+f[1]+'</button>'}).join('');
+    var G=h10Groupes(),h='';
+    G.ord.forEach(function(k){var l=G.grp[k];if(l[0].c==='films'){h+=h10Row(l[0],false);return}
+      var cnt={};l.forEach(function(x){var t=(H10TAG[x.etat]||['',''])[1].toLowerCase();cnt[t]=(cnt[t]||0)+1});
+      var a=['analyse','test','replace'].map(function(m){return [m,l.filter(function(x){return x.action===m}).length]}).filter(function(z){return z[1]})[0];
+      var lbl=a?{analyse:'🔎 Analyser les ',test:'🧪 Copies de test des ',replace:'✔ Remplacer les '}[a[0]]+a[1]+' épisode'+(a[1]>1?'s':'')+(a[0]==='replace'?'…':''):'';
+      h+='<div class="h10g"><button class="h10gh" data-h10g="'+esc(k)+'" aria-expanded="'+!!h10Open[k]+'">'+(h10Open[k]?'▾ ':'▸ ')+'<b>'+esc(k)+'</b> <span class="sub">· '+l.length+' épisode'+(l.length>1?'s':'')+' · '+Object.keys(cnt).map(function(t){return cnt[t]+' '+t}).join(', ')+'</span></button>'+(a?'<div class="lvb" style="padding:0 12px 10px"><button class="btn sm primary" data-h10lot="'+esc(k)+'" data-mode="'+a[0]+'">'+lbl+'</button></div>':'')+(h10Open[k]?'<div class="h10eps">'+l.map(function(x){return h10Row(x,true)}).join('')+'</div>':'')+'</div>'});
+    $('#h10-l').innerHTML=h||'<p class="sub">'+(h10Q?'Aucun fichier ne correspond à cette recherche.':nin&&h10F==='hp'?'Aucun HDR10+ repéré pour l\'instant : le repérage continue.':'Aucun fichier pour ce filtre.')+'</p>'}
+  function h10Lancer(b,paths,mode,nom){var lbl=b.textContent;
+    var go=function(){b.disabled=true;b.innerHTML='<span class="fzspin"></span> Envoi…';
+      (paths.length===1?post('/api/dv/gen',{path:paths[0],mode:mode,confirm:mode==='replace'}):post('/api/dv/h10/lot',{paths:paths,mode:mode,confirm:mode==='replace'})).then(function(r){
+        if(r.error){b.disabled=false;b.textContent=lbl;return toast(r.error)}
+        var n=r.added||0;b.innerHTML='✓ '+(n?'Lancé : suis-le en haut de la page':'Déjà dans les travaux');toast(n?(n>1?n+' travaux ajoutés':'Travail ajouté')+' : suis-le en haut de la page':'Déjà dans les travaux');refresh();setTimeout(loadH10,600)},function(){b.disabled=false;b.textContent=lbl;toast('Pas de réponse du serveur')})};
+    if(mode==='replace')modal(paths.length>1?'Remplacer ces '+paths.length+' épisodes ?':'Remplacer ce fichier ?','« '+nom+' » : la couche Dolby Vision générée depuis le HDR10+ est ajoutée (la vidéo n\'est pas réencodée). Chaque fichier n\'est remplacé qu\'après un contrôle complet ; l\'original part dans la Corbeille de MouFlencoder (restaurable).',go,'Générer et remplacer');else go()}
 
   /* ---------- travaux ---------- */
   function renderPause(){var z=$('#dv-pz');if(!z)return;var on=!!ST.paused;
@@ -648,6 +706,12 @@
     var x=ACT[a.type];if(!x)return;
     modal(x[1],'« '+b.dataset.nom+' » : '+x[2],function(){go(x[0],{path:a.path,mode:'replace',confirm:true},'Lancé : suis-le dans « En cours »')},x[3])}
   function onClick(e){var t=e.target,b;
+    if((b=t.closest('[data-hybpick]'))){var kh=b.dataset.hybpick;setTab('hyb');amode('hyb','un');choose(kh,b.dataset.path);toast(kh==='base'?'Choisi comme fichier de base de l\'hybride':'Choisi comme fichier qui apporte la couche');setTimeout(function(){var c=$('#dv-pk-'+kh);if(c)c.scrollIntoView({block:'start',behavior:'smooth'})},80);return}
+    if((b=t.closest('[data-h10]'))){h10Lancer(b,[b.dataset.path],b.dataset.h10,b.dataset.path.split('/').pop());return}
+    if((b=t.closest('[data-h10lot]'))){var kg=b.dataset.h10lot,mg2=b.dataset.mode,G=h10Groupes(),lg=(G.grp[kg]||[]).filter(function(x){return x.action===mg2});if(lg.length)h10Lancer(b,lg.map(function(x){return x.p}),mg2,kg);return}
+    if((b=t.closest('[data-h10g]'))){var k10=b.dataset.h10g;h10Open[k10]=!h10Open[k10];renderH10();return}
+    if((b=t.closest('[data-h10f]'))){h10F=b.dataset.h10f;renderH10();return}
+    if((b=t.closest('[data-h10scan]'))){b.disabled=true;b.innerHTML='<span class="fzspin"></span> Lancement…';post('/api/dv/h10/scan').then(function(){setTimeout(loadH10,1500)});return}
     if((b=t.closest('[data-pick]'))){choose(b.dataset.pick,b.dataset.path);return}
     if((b=t.closest('[data-browse]'))){var kb=b.dataset.browse,pb=$('[data-pb="'+kb+'"]');if(!pb.hidden){pb.hidden=true;return}browse(kb,brLast(kb)||(kb==='src'||kb==='aautre'||kb==='lautre'||kb==='hautre'?'/mnt/media/Downloads/Provisoire':kb==='lbase'||kb==='hbase'?'/mnt/media/Emby-Media/Series':'/mnt/media/Emby-Media/Films 4k'));return}
     if((b=t.closest('[data-inverser]'))){var ib=b.dataset.ib,ia=b.dataset.ia;b.disabled=true;b.innerHTML='<span class="fzspin"></span> Lancement…';
@@ -730,7 +794,8 @@
   }
 
   function refresh(){return api('/api/dv/state?n='+jobLim).then(function(s){var prev=ST.current&&ST.current.id;ST=s;renderRun();renderJobs();showPair();showAte();lotRefresh('ate');lotRefresh('hyb');var cn=document.getElementById('c-dv');if(cn){var q=nbAtt()+s.jobs.filter(function(j){return j.status==='running'}).length;cn.textContent=q||''}
-    if(prev&&(!s.current||s.current.id!==prev)&&tab==='ctl')loadLib()}).catch(function(){})}
+    if(prev&&(!s.current||s.current.id!==prev)&&tab==='ctl')loadLib();
+    if(tab==='h10'&&H10&&Date.now()-h10T>4000&&((H10.scan||{}).actif||(prev&&(!s.current||s.current.id!==prev))||H10.items.some(function(x){return x.etat==='attente'||x.etat==='cours'})))loadH10()}).catch(function(){})}
   function restore(){try{tab=localStorage.getItem('mf-dv-tab')||'faire';var pk=JSON.parse(localStorage.getItem('mf-dv-pick')||'{}');if(pk.base)choose('base',pk.base);if(pk.src)choose('src',pk.src)}catch(e){}setTab(tab)}
   window.MFDV={open:function(){build();if(!open_){open_=true;if(!ROOT.dataset.restored){ROOT.dataset.restored='1';restore()}refresh();clearInterval(timer);timer=setInterval(function(){if(!document.hidden)refresh()},3000)}},
     close:function(){open_=false;clearInterval(timer)}};

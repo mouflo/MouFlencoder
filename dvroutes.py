@@ -1,10 +1,12 @@
 """Routes web du module Dolby Vision (protégées par la même connexion que le reste de MouFlencoder)."""
 import os
+import threading
 
 from flask import jsonify, request, send_file
 
 import core
 import dvmod
+import hdr10p
 
 
 def init_app(app):
@@ -32,6 +34,36 @@ def init_app(app):
     def dv_search():
         return jsonify(dvmod.rechercher(request.args.get("q", ""), k=request.args.get("k")))
 
+    @app.post("/api/dv/types")
+    def dv_types():
+        """Type (Dolby Vision, HDR10+, HDR10) des versions trouvées par la recherche : une image lue par fichier pas encore connu (24/12)."""
+        return jsonify(hdr10p.types((request.get_json(force=True) or {}).get("paths") or []))
+    @app.get("/api/dv/h10")
+    def dv_h10():
+        """Fichiers HDR10 de la médiathèque, avec ceux qui ont du HDR10+ en tête (onglet « HDR10+ → DV », 24/12)."""
+        return jsonify(hdr10p.liste())
+    @app.post("/api/dv/h10/scan")
+    def dv_h10_scan():
+        threading.Thread(target=hdr10p.balayer, daemon=True).start()
+        return jsonify(ok=True)
+    @app.post("/api/dv/h10/lot")
+    def dv_h10_lot():
+        """Couche depuis le HDR10+ pour plusieurs fichiers (toute une série) : analyse, copie de test ou remplacement."""
+        d = request.get_json(force=True) or {}
+        mode = d.get("mode")
+        if mode not in ("analyse", "test", "replace"):
+            return jsonify(error="mode inconnu"), 400
+        if mode == "replace" and d.get("confirm") is not True:
+            return jsonify(error="confirmation requise"), 400
+        n = ign = 0
+        for p in (d.get("paths") or [])[:1000]:
+            try:
+                k = dvmod.ajouter("gen", p, mode=mode, force=True)
+                n += k
+                ign += 1 - k
+            except ValueError:
+                ign += 1
+        return jsonify(added=n, skipped=ign)
     @app.get("/api/dv/parcourir")
     def dv_parcourir():
         try:
@@ -276,6 +308,8 @@ def init_app(app):
             return jsonify(error="confirmation requise"), 400
         if d.get("base") == d.get("src"):
             return jsonify(error="choisissez deux fichiers différents"), 400
+        if mode == "replace" and str(d.get("base", "")).startswith(str(core.MFE_DIR) + "/"):
+            return jsonify(error="Le fichier de base est dans la Corbeille (ou Remplaces) de MouFlencoder : fais une copie de test, puis range-la avec « Déplacer »."), 400
         try:
             why = dvmod.deja_fait("hybrid", d.get("base", ""), d.get("src", ""), mode)
             if why:
