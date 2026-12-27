@@ -1,5 +1,11 @@
 # Historique
 
+## 1.61 — 27 décembre 2026
+
+- Sous-titres français / anglais : les films qui n'en ont **aucun** (ni texte ni image) sont maintenant cherchés aussi. Sans référence dans le fichier, le sous-titre est calé sur la voix du film (débuts des paroles, puis la part du temps des répliques qui tombe sur des paroles) ; il est toujours « à vérifier » : la page montre des images du film avec la réplique incrustée. Les films qui n'ont pas encore de coréen passent d'abord.
+- Coréen : un film renommé par la 1.60 (langue ou codecs corrigés dans le nom) était perdu par le suivi de l'intégration, et sa fiche retombait en « prêt » ou « refusé » alors que la piste était intégrée ; le film est maintenant retrouvé par le registre (ancien nom → nouveau nom).
+- Coréen : compteurs de la page corrigés (« Terminés 0 », « En cours » gonflé par les sous-titres de réserve des films déjà servis).
+
 ## 1.60 — 26 décembre 2026
 
 - Nom des films : après une conversion HDR10+ → Dolby Vision, le nom indique « DV » (par exemple `DV.HDR10Plus`). Les codecs audio du nom suivent les vraies pistes, la VF d'abord ; la team d'origine est toujours gardée. En cas de nom ambigu (bloc collé, langue voisine, canaux écrits avant le codec), le nom n'est pas touché.

@@ -298,6 +298,18 @@ def _film_actuel(p):
     for c in (q.with_name(q.stem + "-MouFlo" + q.suffix), q.with_name(q.stem[:-1] + "-MouFlo]" + q.suffix) if q.stem.endswith("]") else None):
         if c and c.is_file():
             return str(c)
+    # 26/12 (1.60) : le renommage corrige aussi langue et codecs (« VF2 » devenu « VFF », Sans un bruit) : le registre
+    # garde l'ancien nom (orig_path) et le nouveau (path) ; on suit la chaîne, sinon la fiche finit en erreur puis réanalysée
+    vus = {p}
+    for _ in range(3):
+        r = core.sql("SELECT path FROM registry WHERE orig_path=? AND path IS NOT NULL AND path!=orig_path "
+                     "ORDER BY id DESC LIMIT 1", (p,), one=True)
+        if not r or r["path"] in vus:
+            break
+        p = r["path"]
+        if os.path.isfile(p):
+            return p
+        vus.add(p)
     return None
 
 
@@ -705,7 +717,16 @@ def _oublier(kid):
 def liste():
     _init()
     out = []
-    for r in core.sql("SELECT * FROM ko WHERE statut!='oublie' ORDER BY id DESC LIMIT 300"):
+    # 27/12 : « LIMIT 300 » ne montrait plus aucune fiche faite (299 réserves + 111 intégrations récentes : « Terminés 0 »)
+    # et les réserves d'un film déjà envoyé ou fait comptaient « en cours » (293) : toutes les fiches vivantes, les 150
+    # dernières faites, et pas les réserves des films qui ont déjà leur sous-titre
+    dos = lambda f: os.path.dirname(f or "")
+    servis = {dos(r["film"]) for r in core.sql("SELECT film FROM ko WHERE statut IN ('fait','integration') AND film IS NOT NULL")}
+    lignes = core.sql("SELECT * FROM ko WHERE statut NOT IN ('oublie','fait') ORDER BY id DESC") + \
+        core.sql("SELECT * FROM ko WHERE statut='fait' ORDER BY id DESC LIMIT 150")
+    for r in sorted(lignes, key=lambda r: -r["id"]):
+        if r["statut"] == "reserve" and r["film"] and dos(r["film"]) in servis:
+            continue
         d = dict(r)
         d["analyse"] = json.loads(d["analyse"] or "null")
         d["candidats"] = json.loads(d["candidats"] or "[]")

@@ -54,6 +54,9 @@ def besoins(info):
         pc = sorted([t for t in P if not force(t)], key=lambda t: (sdh(t), ca(t), -int(t["properties"].get("tag_number_of_frames") or 0)))
         if pc and not [t for t in T if not force(t)]:
             out.append({"lang": code, "genre": "complet", "pgs": pc[0]["id"], "k": subs.index(pc[0])})
+        elif not pc and not [t for t in T if not force(t)]:
+            # 27/12 : aucun sous-titre complet de cette langue (ni texte ni image) : référence = début des paroles
+            out.append({"lang": code, "genre": "complet", "pgs": None, "k": None, "voix": True})
         if code == "fr":
             pf = sorted([t for t in P if force(t)], key=lambda t: (ca(t), t["id"]))
             if pf and not [t for t in T if force(t)]:
@@ -167,6 +170,91 @@ def caler(txt, deb, genre):
     return pile >= 0.6 and 0.5 <= ratio <= 2.0, m, t2
 
 
+# ------------------------------------------------------------------ référence « voix » (27/12)
+def _piste_voix(info):
+    """Rang (0:a:N) de la piste audio où l'on entend le mieux les dialogues : VO anglaise, sinon la première."""
+    a = [t for t in info.get("tracks", []) if t["type"] == "audio"]
+    for i, t in enumerate(a):
+        if t["properties"].get("language") in coreen.EN:
+            return i
+    return 0
+def temps_voix(path):
+    """Instants où une parole commence (fin d'un silence de 0,35 s, filtré sur la bande de la voix), en cache."""
+    import subprocess
+    f = DOSSIER / "voix" / (hashlib.sha1(f"{path}|{os.path.getsize(path)}".encode()).hexdigest()[:20] + ".json")
+    if f.exists():
+        d = json.loads(f.read_text())
+        if isinstance(d, dict):
+            return d
+    k = _piste_voix(_info(path))
+    r = subprocess.run(["nice", "-n", "19", "ffmpeg", "-nostdin", "-v", "info", "-i", str(path), "-map", f"0:a:{k}",
+                        "-vn", "-ac", "1", "-ar", "16000", "-af",
+                        "highpass=f=250,lowpass=f=3500,silencedetect=noise=-32dB:d=0.35", "-f", "null", "-"],
+                       capture_output=True, text=True, timeout=3600)
+    deb = sorted(float(x) for x in re.findall(r"silence_end: ([0-9.]+)", r.stderr))
+    sil = [[float(a), float(b)] for a, b in re.findall(r"silence_start: ([0-9.]+)[\s\S]*?silence_end: ([0-9.]+)", r.stderr)]
+    d = {"deb": deb, "sil": sil}
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps(d))
+    return d
+VOIX = {}
+def _parole(cs, sil, dt):
+    """Part du temps d'affichage des répliques (décalées de dt) qui tombe pendant qu'on parle (hors silences)."""
+    import bisect
+    starts = [a for a, _ in sil]
+    tot = parle = 0.0
+    for a, b, _ in cs:
+        a, b = a + dt, b + dt
+        if b <= a:
+            continue
+        tot += b - a
+        tais = 0.0
+        i = max(0, bisect.bisect_left(starts, a) - 1)
+        while i < len(sil) and sil[i][0] < b:
+            tais += max(0.0, min(b, sil[i][1]) - max(a, sil[i][0]))
+            i += 1
+        parle += (b - a) - tais
+    return parle / tot if tot else 0.0
+def caler_voix(txt, deb):
+    """Calage d'un SRT sur les débuts de paroles : toujours « à vérifier » (la voix n'est pas une référence exacte).
+    Renvoie (score, mesure, texte recalé) ; score = part des répliques qui tombent sur un début de parole, 0 si inutilisable."""
+    m = coreen.mesurer_synchro(None, txt, deb)
+    if not m.get("v"):
+        return 0, m, txt
+    t2 = coreen.recaler(txt, m["v"], m["d"], m.get("morceaux")) if m.get("verdict") != "OK" else txt
+    d0, f0 = min(coreen.debuts(t2) or [0]), coreen._fin(t2)
+    couv = (min(f0, deb[-1]) - max(d0, deb[0])) / max(1.0, deb[-1] - deb[0])
+    m["couverture"] = round(couv, 3)
+    if couv < 0.85:
+        return 0, m, t2
+    cs, sil = coreen.cues(t2), VOIX.get("sil") or []
+    if not sil or len(cs) < 50:
+        return 0, m, t2
+    pas = [x / 10 for x in range(-40, 41)]
+    sc = {dt: _parole(cs, sil, dt) for dt in pas}
+    meil = max(sc, key=sc.get)
+    tri = sorted(sc.values())
+    mediane = tri[len(tri) // 2]
+    if abs(meil) >= 0.1:
+        t2 = coreen.recaler(t2, 1.0, meil)
+    m.update(parole=round(sc[meil], 3), parole_mediane=round(mediane, 3), ajuste=meil)
+    net = sc[meil] - mediane        # netteté du pic : écart avec un décalage pris au hasard
+    m["phrase"] = (f"calé sur la voix du film (aucun sous-titre de cette langue pour comparer) : décalage "
+                   f"{m.get('d', 0) + meil:+.2f} s ; au bon calage, {sc[meil] * 100:.0f} % du temps des répliques "
+                   f"tombe sur des paroles, contre {mediane * 100:.0f} % mal calé. À vérifier à l'œil sur les images.")
+    return (net if net >= 0.05 else 0), m, t2
+def image_srt(film, t, texte, dest, hdr):
+    """Image du film à l'instant t avec la réplique du SRT incrustée (même rendu que les sous-titres maison)."""
+    import subprocess
+    srt = Path(dest).with_suffix(".srt")
+    srt.write_text("1\n00:00:00,000 --> 00:00:10,000\n" + texte.replace("\\N", "\n") + "\n", encoding="utf-8")
+    esc = str(srt).replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
+    vf = f"{coreen.TONEMAP + ',' if hdr else ''}scale=640:-2,subtitles='{esc}':force_style='Fontsize=22'"
+    rc = subprocess.run(["nice", "-n", "19", "ffmpeg", "-v", "error", "-nostdin", "-y", "-ss", f"{max(0.0, t + 0.4):.2f}",
+                         "-i", str(film), "-frames:v", "1", "-vf", vf, "-q:v", "4", str(dest)],
+                        capture_output=True, timeout=120)
+    srt.unlink(missing_ok=True)
+    return rc.returncode == 0 and Path(dest).exists() and Path(dest).stat().st_size > 0
 # ------------------------------------------------------------------ recherche d'un film
 def _ext(film, lang, genre):
     return Path(film).with_name(Path(film).stem + NOMS[(lang, genre)][0])
@@ -183,12 +271,18 @@ def chercher_film(path):
         core.sql("UPDATE pgs_films SET etat='rien', detail=?, maj=? WHERE path=?", ("pas de numéro IMDb dans le .nfo : recherche impossible", time.time(), path))
         return "rien"
     ST["etape"] = "lecture des temps des sous-titres en image du film"
-    temps = coreen.temps_pgs(path)
+    temps = coreen.temps_pgs(path) if any(not b.get("voix") for b in besoins_) else {}
+    if any(b.get("voix") for b in besoins_):
+        ST["etape"] = "écoute de la bande son (débuts des paroles)"
+        VOIX.clear()
+        VOIX.update(temps_voix(path))
+        temps[None] = VOIX["deb"]
     res, quota = {}, False
     for b in besoins_:
         cle = f"{b['lang']}_{b['genre']}"
         deb = temps.get(b["pgs"]) or []
-        j = res[cle] = {"lang": b["lang"], "genre": b["genre"], "essais": [], "pgs_k": b["k"]}
+        j = res[cle] = {"lang": b["lang"], "genre": b["genre"], "essais": [], "pgs_k": b["k"], "voix": bool(b.get("voix"))}
+        meilleur = None     # 27/12 : besoins « voix » : on garde le meilleur candidat (score, nom, mesure, texte)
         if len(deb) < (50 if b["genre"] == "complet" else 5):
             j["phrase"] = "piste en image trop courte pour servir de référence"
             continue
@@ -229,6 +323,16 @@ def chercher_film(path):
                     if not txt or "\ufffd" in txt or cle_txt in vus or not _langue_ok(txt, b["lang"]):
                         continue
                     vus.add(cle_txt)
+                    if b.get("voix"):
+                        sc, m, t2 = caler_voix(txt, deb)
+                        j["essais"].append(f"{s.nom} « {n[:60]} » : pic {m.get('parole', 0) * 100:.0f} % / {m.get('parole_mediane', 0) * 100:.0f} %, décalage {m.get('d', 0) + m.get('ajuste', 0):+.2f} s")
+                        # 27/12 : la voix départage mal (musique) : même source que le film (BluRay / WEB) et
+                        # petit décalage d abord (Hôtel Transylvanie 3 : BluRay à 0 s, WEBRip à +1 s)
+                        src = lambda x: "web" if re.search(r"(?i)web|itunes|netflix|amzn|amazon|dsnp", x) else "bd" if re.search(r"(?i)blu-?ray|bdrip|brrip|bd-?remux|\bbd\b", x) else ""
+                        cle_sc = sc + (0.03 if src(n) and src(n) == src(os.path.basename(path)) else 0) - 0.01 * min(3.0, abs(m.get("d", 0) + m.get("ajuste", 0)))
+                        if sc and (meilleur is None or cle_sc > meilleur[4]):
+                            meilleur = (sc, f"{s.nom} : {n}", m, t2, cle_sc)
+                        continue
                     sur, m, t2 = caler(txt, deb, b["genre"])
                     j["essais"].append(f"{s.nom} « {n[:60]} » : {'sûr' if sur else 'écarté'} ({m.get('phrase', '')[:120]})")
                     if sur:
@@ -243,6 +347,13 @@ def chercher_film(path):
                 time.sleep(1)
             if quota:
                 break
+        if meilleur and meilleur[0] >= 0.05:
+            sc, src, m, t2, _ = meilleur
+            dest = _ext(path, b["lang"], b["genre"])
+            dest.with_name(dest.name + ".part").write_text(t2, encoding="utf-8")
+            os.replace(dest.with_name(dest.name + ".part"), dest)
+            j.update(fichier=dest.name, source=src, phrase=m.get("phrase", ""), mesure=m,
+                     repliques=t2.count("-->"), exemples=_exemples_voix(t2))
         if quota:
             break
     trouves = [k for k, v in res.items() if v.get("fichier")]
@@ -259,6 +370,11 @@ def chercher_film(path):
     return etat
 
 
+def _exemples_voix(txt, n=4):
+    """n répliques réparties dans le film (instant, texte) : les images montrent la réplique sur la scène."""
+    cs = [c for c in coreen.cues(txt) if c[2] and len(c[2]) > 12]
+    return [{"t": cs[int(len(cs) * (k + 1) / (n + 1))][0], "texte": cs[int(len(cs) * (k + 1) / (n + 1))][2][:200]}
+            for k in range(n)] if len(cs) > n else []
 def _exemples(txt, deb, n=3):
     """n moments où une réplique du SRT tombe sur une apparition en image : (instant de l'image, texte du SRT)."""
     cs = coreen.cues(txt)
@@ -368,6 +484,8 @@ def image(path, cle, i):
     import subprocess
     tr = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=color_transfer", "-of", "csv=p=0", path],
                         capture_output=True, text=True).stdout.strip().split(",")[0].strip()
+    if v.get("voix") or v.get("pgs_k") is None:
+        return f if image_srt(path, ex[i]["t"], ex[i]["texte"], f, tr in ("smpte2084", "arib-std-b67")) else None
     return f if coreen.image_pgs(path, ex[i]["t"] + 0.4, v["pgs_k"], f, tr in ("smpte2084", "arib-std-b67")) else None
 
 
@@ -404,6 +522,19 @@ def reprendre(path):
     return "remux relancé en tête de file"
 
 
+def _avec_coreen():
+    """Dossiers des films qui ont déjà une piste coréenne (Emby) ou un coréen validé (fiche faite ou en intégration)."""
+    d = {os.path.dirname(r["film"]) for r in core.sql("SELECT film FROM ko WHERE statut IN ('fait','integration') AND film IS NOT NULL")}
+    try:
+        import koafaire
+        d |= {os.path.dirname(f["path"]) for f in koafaire._emby() if f.get("ko")}
+    except Exception:  # noqa: BLE001
+        pass
+    return d
+def plus_tard():
+    """Films à chercher qui ont déjà le coréen (liste « plus tard »)."""
+    ko = _avec_coreen()
+    return [r["path"] for r in core.sql("SELECT path FROM pgs_films WHERE etat='a_chercher'") if os.path.dirname(r["path"]) in ko]
 def boucle():
     time.sleep(120)
     while True:
@@ -416,8 +547,13 @@ def boucle():
             if ok and any(s.actif() for s in kosites.SITES):
                 if time.time() - ST["scan"] > 6 * 3600:
                     scanner()
-                r = core.sql("SELECT path FROM pgs_films WHERE etat='a_chercher' AND (essais=0 OR maj<?) "
-                             "ORDER BY (detail LIKE 'relancée à la main%') DESC, maj LIMIT 1", (time.time() - 6 * 3600,), one=True)
+                # 27/12 : d'abord les films qui n'ont pas encore de coréen (le FR/EN leur servira aussi de référence pour
+                # le coréen) ; les films qui ont déjà le coréen passent ensuite (liste « plus tard »)
+                rs = core.sql("SELECT path, detail FROM pgs_films WHERE etat='a_chercher' AND (essais=0 OR maj<?) "
+                              "ORDER BY maj", (time.time() - 6 * 3600,))
+                ko = _avec_coreen()
+                rs = sorted(rs, key=lambda x: (not (x["detail"] or "").startswith("relanc"), os.path.dirname(x["path"]) in ko))
+                r = rs[0] if rs else None
                 if r and not os.path.isfile(r["path"]):
                     # 08/12 : fichier renommé ou remplacé : il passait en tête à chaque tour et bloquait tous les autres ;
                     # il repasse derrière, le balayage suivant le retire ou le reprend sous son nouveau nom
